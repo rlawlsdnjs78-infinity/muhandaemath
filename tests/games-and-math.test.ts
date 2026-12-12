@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { evaluate, makeEquationQuestion, OPS, type Token } from "@/lib/games/equation";
 import { makeSpeedQuestion } from "@/lib/games/speed-quiz";
-import { splitMath } from "@/lib/math-segments";
+import { excerptSegments, splitMath } from "@/lib/math-segments";
 import { getClientIp, hashIp } from "@/lib/security/ip-hash";
 
 describe("등식 완성 문제", () => {
@@ -76,6 +76,43 @@ describe("수식 나누기", () => {
     expect(splitMath("<img src=x onerror=alert(1)>")).toEqual([
       { type: "text", value: "<img src=x onerror=alert(1)>" },
     ]);
+  });
+});
+
+describe("미리보기 카드용 글 자르기", () => {
+  it("수식은 살리고, 줄바꿈은 한 칸으로, 한 줄 수식은 문장 속 수식으로", () => {
+    expect(excerptSegments("  두 변은\n\n$a$, $b$ 이고\n$$c=\\sqrt{a^2+b^2}$$\n", 80)).toEqual([
+      { type: "text", value: "두 변은 " },
+      { type: "inline", value: "a" },
+      { type: "text", value: ", " },
+      { type: "inline", value: "b" },
+      { type: "text", value: " 이고 " },
+      { type: "inline", value: "c=\\sqrt{a^2+b^2}" },
+    ]);
+  });
+
+  it("짧은 글은 그대로, 긴 글은 잘라서 … 붙이기", () => {
+    expect(excerptSegments("안녕하세요", 10)).toEqual([{ type: "text", value: "안녕하세요" }]);
+    expect(excerptSegments("가나다라마바사", 3)).toEqual([{ type: "text", value: "가나다…" }]);
+  });
+
+  it("수식 중간에서는 자르지 않아요", () => {
+    expect(excerptSegments("답은 $x^2+y^2=1$ 이에요", 6)).toEqual([{ type: "text", value: "답은…" }]);
+  });
+
+  it("맨 앞 수식은 길어도 보여 줘요", () => {
+    expect(excerptSegments("$x^2+y^2=1$ 이에요", 4)).toEqual([
+      { type: "inline", value: "x^2+y^2=1" },
+      { type: "text", value: "…" },
+    ]);
+  });
+
+  it("이모지를 반으로 자르지 않아요", () => {
+    expect(excerptSegments("😀😀😀", 2)).toEqual([{ type: "text", value: "😀😀…" }]);
+  });
+
+  it("HTML은 그냥 글자로 남아요", () => {
+    expect(excerptSegments("<b>굵게</b>", 80)).toEqual([{ type: "text", value: "<b>굵게</b>" }]);
   });
 });
 

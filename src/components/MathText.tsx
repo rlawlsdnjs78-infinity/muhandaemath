@@ -5,7 +5,7 @@ import "katex/dist/katex.min.css";
 import katex from "katex";
 import { Fragment, useEffect, useMemo, useRef } from "react";
 
-import { splitMath } from "@/lib/math-segments";
+import { excerptSegments, type Segment, splitMath } from "@/lib/math-segments";
 
 /**
  * 사용자 글을 안전하게 보여 주는 컴포넌트
@@ -47,23 +47,26 @@ function MathSpan({ tex, display }: { tex: string; display: boolean }) {
   );
 }
 
+function renderSegments(segments: Segment[]) {
+  return segments.map((segment, index) =>
+    segment.type === "text" ? (
+      <Fragment key={index}>{segment.value}</Fragment>
+    ) : (
+      // 수식이 바뀌면 새로 그리도록 key에 수식을 넣어요.
+      <MathSpan key={`${index}:${segment.value}`} tex={segment.value} display={segment.type === "display"} />
+    ),
+  );
+}
+
 export function MathText({ text, className }: { text: string; className?: string }) {
   const segments = useMemo(() => splitMath(text), [text]);
 
-  return (
-    <div className={`whitespace-pre-wrap break-words ${className ?? ""}`}>
-      {segments.map((segment, index) =>
-        segment.type === "text" ? (
-          <Fragment key={index}>{segment.value}</Fragment>
-        ) : (
-          // 수식이 바뀌면 새로 그리도록 key에 수식을 넣어요.
-          <MathSpan
-            key={`${index}:${segment.value}`}
-            tex={segment.value}
-            display={segment.type === "display"}
-          />
-        ),
-      )}
-    </div>
-  );
+  return <div className={`whitespace-pre-wrap break-words ${className ?? ""}`}>{renderSegments(segments)}</div>;
+}
+
+/** 미리보기 카드용: 글 앞부분만 한 문단으로 보여 주고, 수식은 문장 속 수식으로 그려요. */
+export function MathExcerpt({ text, max = 80, className }: { text: string; max?: number; className?: string }) {
+  const segments = useMemo(() => excerptSegments(text, max), [text, max]);
+
+  return <p className={`break-words ${className ?? ""}`}>{renderSegments(segments)}</p>;
 }

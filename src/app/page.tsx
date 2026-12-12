@@ -3,10 +3,11 @@ import { connection } from "next/server";
 
 import { Leaderboard } from "@/components/games/Leaderboard";
 import { InfinityLogo } from "@/components/InfinityLogo";
+import { MathExcerpt } from "@/components/MathText";
 import { EmptyState, LoadFailed } from "@/components/StatusMessages";
 import { getAllLeaderboards } from "@/lib/data/leaderboard";
 import { getNotices, getPosts } from "@/lib/data/queries";
-import { excerpt, formatDate, formatShortDate } from "@/lib/format";
+import { formatDate, formatShortDate } from "@/lib/format";
 import { GAME_IDS, GAMES } from "@/lib/games";
 import { CATEGORY_STYLE } from "@/lib/limits";
 
@@ -155,7 +156,7 @@ export default async function HomePage() {
                     )}
                   </div>
                   <p className="line-clamp-2 font-black">{post.title}</p>
-                  <p className="line-clamp-2 flex-1 text-sm text-slate-600">{excerpt(post.content, 80)}</p>
+                  <MathExcerpt text={post.content} max={80} className="line-clamp-2 flex-1 text-sm text-slate-600" />
                   <p className="text-xs font-semibold text-slate-500">
                     {post.nickname} · {formatDate(post.created_at)}
                   </p>

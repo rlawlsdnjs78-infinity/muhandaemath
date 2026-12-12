@@ -3,7 +3,7 @@
 점검일: 2026-12-12 · `npm audit` 결과: **취약점 0건** (전체 / 배포용 패키지 모두)
 
 점검 방법
-- **단위 테스트**: `npm run test` (80개, 비속어·링크·개인정보·입력값·점수 범위·IP 해시·수식 분리)
+- **단위 테스트**: `npm run test` (86개, 비속어·링크·개인정보·입력값·점수 범위·IP 해시·수식 분리·미리보기 자르기)
 - **DB 검증**: 로컬 PostgreSQL 16에 Supabase와 같은 역할(anon/authenticated/service_role)과
   "모두 허용" 기본 권한을 만든 뒤 `schema.sql`을 적용하고, 역할을 바꿔 가며 직접 쓰기·읽기 시도
 - **통합 테스트**: 프로덕션 빌드(`next build && next start`)에 실제 Postgres를 연결해 curl과 Playwright(Chromium)로 확인

@@ -86,3 +86,62 @@ export function splitMath(input: string): Segment[] {
   flush();
   return segments;
 }
+
+/**
+ * 미리보기 카드용으로 글 앞부분만 잘라요. (수식은 살려 둔 채로)
+ * - 줄바꿈과 여러 칸 띄어쓰기는 한 칸으로 합쳐요.
+ * - 한 줄 전체 수식($$...$$)도 카드 안에서는 문장 속 수식으로 보여 줘요.
+ * - 수식 중간에서 자르지 않아요. 수식이 남은 길이를 넘으면 그 앞에서 멈춰요.
+ *   (수식 길이는 그려진 모양이 아닌 원래 글자 수로 세요.)
+ * - 잘린 경우 끝에 "…"를 붙여요.
+ */
+export function excerptSegments(input: string, max = 80): Segment[] {
+  const result: Segment[] = [];
+  let used = 0;
+  let truncated = false;
+
+  for (const segment of splitMath(input)) {
+    if (segment.type === "text") {
+      // 한글·이모지가 반으로 잘리지 않도록 글자(코드 포인트) 단위로 세요.
+      let chars = Array.from(segment.value.replace(/\s+/g, " "));
+      if (result.length === 0) {
+        while (chars[0] === " ") chars.shift();
+      }
+      const room = max - used;
+      if (chars.length > room) {
+        chars = chars.slice(0, room);
+        truncated = true;
+      }
+      if (chars.length > 0) {
+        result.push({ type: "text", value: chars.join("") });
+        used += chars.length;
+      }
+      if (truncated) break;
+    } else {
+      const length = Array.from(segment.value).length;
+      // 맨 앞 수식은 길어도 보여 주고(카드에서 두 줄까지만 보임), 그 뒤로는 남은 길이 안에서만 넣어요.
+      if (used > 0 && used + length > max) {
+        truncated = true;
+        break;
+      }
+      result.push({ type: "inline", value: segment.value });
+      used += length;
+    }
+  }
+
+  // 끝에 남은 띄어쓰기는 지워요.
+  const last = result[result.length - 1];
+  if (last?.type === "text") {
+    const trimmed = last.value.trimEnd();
+    if (trimmed) last.value = trimmed;
+    else result.pop();
+  }
+
+  if (truncated) {
+    const tail = result[result.length - 1];
+    if (tail?.type === "text") tail.value += "…";
+    else result.push({ type: "text", value: "…" });
+  }
+
+  return result;
+}
