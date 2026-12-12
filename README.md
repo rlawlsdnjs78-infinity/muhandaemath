@@ -5,7 +5,7 @@
 | 메뉴 | 내용 |
 | --- | --- |
 | 🏠 홈 | 소개, 최근 공지 3개, 명예의 전당 TOP 5, 요리조리 최신 글 3개 |
-| 🎮 미니게임 | ⚡ 사칙연산 스피드 퀴즈 · 🎯 숫자 맞히기 · 🧩 등식 완성 + 게임별 명예의 전당(TOP 10) |
+| 🎮 미니게임 | ⚡ 스피드 소인수분해(혼자 하기) · 🔺 수식 피라미드(각자 휴대폰으로 온라인 대결) + 게임별 명예의 전당(TOP 10) |
 | 📢 공지사항 | 중요 공지 맨 위 고정, 최신순, 제목을 누르면 펼쳐짐 |
 | 🔍 요리조리 | 문제/질문/아이디어 탐구 게시판, 분류별 보기, 선생님 코멘트, LaTeX 수식(`$x^2+1$`) |
 
@@ -18,8 +18,11 @@
 ### ① Supabase 프로젝트 만들기
 1. [supabase.com](https://supabase.com)에서 새 프로젝트를 만들어요.
 2. 왼쪽 메뉴 **SQL Editor** → `supabase/schema.sql` 내용을 전부 붙여넣고 **Run**.
-   - 테이블 4개(notices, game_scores, yorijori_posts, write_logs), RLS 정책, 도배 방지 함수, 환영 공지 1개가 만들어져요.
-   - 여러 번 실행해도 기존 데이터는 지워지지 않아요.
+   - 테이블 7개(notices, game_scores, yorijori_posts, write_logs, pyramid_rooms, pyramid_players, pyramid_solves),
+     RLS 정책, 도배 방지 함수, 온라인 대결 함수, 환영 공지 1개가 만들어져요.
+   - 여러 번 실행해도 공지·글·점수는 지워지지 않아요.
+   - **사이트를 업데이트했을 때도 이 파일을 처음부터 끝까지 다시 실행해 주세요.**
+     (예: 미니게임이 바뀌면, 없어진 옛 게임 — 스피드 퀴즈·숫자 맞히기·등식 완성 — 의 명예의 전당 기록은 지워져요.)
 
 ### ② 환경변수 넣기
 **Project Settings → API Keys**에서 값을 복사해 `.env.local`에 넣어요. (`.env.local`은 GitHub에 올라가지 않아요)
@@ -69,12 +72,31 @@ npm run dev
 - 공지와 코멘트에도 `$x^2$` 같은 수식을 쓸 수 있어요.
 - 숨긴 글은 지워지지 않고 방문자에게만 안 보여요. 다시 `false`로 바꾸면 보여요.
 
-## 3. ✏️ 비속어 목록 고치기
+## 3. 🎮 미니게임 안내
+
+### ⚡ 스피드 소인수분해 (혼자 하기)
+- 60초 동안 나오는 수를 소인수분해해서 `2×2×3` 또는 `2^2×3` 처럼 직접 입력해요. (휴대폰은 화면 키패드, 컴퓨터는 키보드)
+- 맞힐수록 단계가 올라가고 수가 커져요. 틀리면 "6은 소수가 아니에요" 같은 힌트가 나와요.
+- 건너뛰기를 누르면 답을 보여 주고 3초가 줄어요. 맞힌 개수가 점수예요.
+
+### 🔺 수식 피라미드 (온라인 대결, 2~8명)
+1. 방장이 닉네임을 쓰고 **방 만들기** → 6자리 방 코드가 나와요.
+2. 친구들은 각자 휴대폰에서 **미니게임 → 수식 피라미드**에 방 코드를 넣고 **들어가기**.
+3. 방장이 **게임 시작**을 누르면 5라운드가 진행돼요. (라운드마다 3초 준비 → 60초 풀기 → 5초 결과)
+4. 규칙(초안): 위 칸 = 바로 아래 두 칸의 합. 빈칸을 모두 채워 제출해요.
+5. 라운드마다 먼저 맞힌 순서로 **1등 3점, 2등 2점, 그 밖에 맞힌 사람 1점**. 5라운드 합계(최대 15점)가 명예의 전당에 자동으로 올라가요.
+
+- 문제·정답·점수는 모두 서버가 정해요. 정답은 라운드가 끝난 뒤에만 화면에 보내요.
+- 방은 6시간이 지나면 자동으로 지워져요. 끝까지 남은 사람의 점수만 기록돼요.
+- 규칙은 `src/lib/pyramid/puzzle.ts`(문제 만들기)와 `supabase/schema.sql`의 `pyramid_answer`(채점)에 있어요.
+  라운드 수·시간은 `src/lib/games.ts`의 `PYRAMID_RULES`예요.
+
+## 4. ✏️ 비속어 목록 고치기
 
 `src/lib/security/banned-words.ts` 파일의 `BANNED_WORDS` 목록에 단어를 추가하면 돼요.
 정상 낱말인데 걸리는 경우(예: "시발점")는 `ALLOWED_WORDS`에 넣어요. 고친 뒤에는 다시 배포해야 적용돼요.
 
-## 4. 개발자용 명령
+## 5. 개발자용 명령
 
 ```bash
 npm run test       # 보안 검사 단위 테스트 (vitest)
@@ -88,14 +110,19 @@ npm run lint && npm run typecheck && npm run build
 npm audit
 ```
 
-## 5. 폴더 구조
+## 6. 폴더 구조
 
 ```
 supabase/schema.sql            데이터베이스(테이블·RLS·도배 방지 함수)
 src/proxy.ts                   요청마다 nonce를 넣은 Content-Security-Policy
 next.config.ts                 보안 헤더, 비밀 키 노출 방지 검사
 src/app/api/posts/route.ts     글 저장 (서버에서만)
-src/app/api/scores/route.ts    점수 저장 (서버에서만)
+src/app/api/scores/route.ts    점수 저장 (서버에서만, 스피드 소인수분해)
+src/app/api/pyramid/route.ts   수식 피라미드 방 만들기·들어가기·상태·제출 (서버에서만)
+src/lib/games.ts               게임 목록, 점수 범위, 피라미드 라운드 설정
+src/lib/games/prime-factor.ts  소인수분해 문제·답 확인·힌트
+src/lib/pyramid/               피라미드 문제 만들기, 서버 전용 처리(server.ts), 브라우저 요청(client.ts)
+src/components/games/          게임 화면
 src/lib/supabase/
   public-client.ts             읽기 전용 연결 (publishable 키, select만 노출)
   admin-client.ts              쓰기 연결 (secret 키, server-only)

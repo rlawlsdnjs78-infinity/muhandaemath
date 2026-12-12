@@ -7,15 +7,18 @@ import { getLeaderboard } from "@/lib/data/leaderboard";
 import { GAME_IDS, GAMES, type GameId } from "@/lib/games";
 import type { Leaderboards } from "@/lib/types";
 
-import { EquationFill } from "./EquationFill";
 import { Leaderboard } from "./Leaderboard";
-import { NumberGuess } from "./NumberGuess";
-import { SpeedQuiz } from "./SpeedQuiz";
+import { PrimeFactor } from "./PrimeFactor";
+import { PyramidOnline } from "./PyramidOnline";
 
 const TAB_COLORS: Record<GameId, string> = {
-  speed_quiz: "bg-amber-300",
-  number_guess: "bg-sky-300",
-  equation_fill: "bg-emerald-300",
+  prime_factor: "bg-amber-300",
+  pyramid: "bg-sky-300",
+};
+
+const MODE_LABEL: Record<GameId, string> = {
+  prime_factor: "혼자 하기",
+  pyramid: "온라인 대결",
 };
 
 export function GameHub({
@@ -41,6 +44,8 @@ export function GameHub({
     if (!result.failed) setBoards((current) => ({ ...current, [game]: result.items }));
   }, []);
 
+  const refreshPyramid = useCallback(() => void refreshBoard("pyramid"), [refreshBoard]);
+
   const selectGame = (game: GameId) => {
     setActive(game);
     // 주소창에 현재 게임을 남겨 두면 새로고침해도 같은 게임이 열려요.
@@ -51,7 +56,7 @@ export function GameHub({
 
   return (
     <div className="space-y-5">
-      <div role="tablist" aria-label="게임 고르기" className="grid grid-cols-3 gap-2 sm:gap-3">
+      <div role="tablist" aria-label="게임 고르기" className="grid grid-cols-2 gap-2 sm:gap-3">
         {GAME_IDS.map((game) => {
           const selected = game === active;
           return (
@@ -70,7 +75,10 @@ export function GameHub({
               <span aria-hidden="true" className="text-3xl sm:text-2xl">
                 {GAMES[game].emoji}
               </span>
-              <span className="text-sm leading-tight sm:text-base">{GAMES[game].shortTitle}</span>
+              <span className="text-sm leading-tight sm:text-base">
+                {GAMES[game].shortTitle}
+                <span className="block text-xs font-bold opacity-70">{MODE_LABEL[game]}</span>
+              </span>
             </button>
           );
         })}
@@ -84,11 +92,8 @@ export function GameHub({
           className="card p-4 sm:p-6"
         >
           {/* key를 바꿔서 게임을 바꾸면 처음 상태로 돌아가요. */}
-          {active === "speed_quiz" && <SpeedQuiz key="speed_quiz" onSaved={() => refreshBoard("speed_quiz")} />}
-          {active === "number_guess" && <NumberGuess key="number_guess" onSaved={() => refreshBoard("number_guess")} />}
-          {active === "equation_fill" && (
-            <EquationFill key="equation_fill" onSaved={() => refreshBoard("equation_fill")} />
-          )}
+          {active === "prime_factor" && <PrimeFactor key="prime_factor" onSaved={() => refreshBoard("prime_factor")} />}
+          {active === "pyramid" && <PyramidOnline key="pyramid" onFinished={refreshPyramid} />}
         </section>
 
         <aside className="card h-fit p-4 sm:p-5" aria-labelledby="hall-of-fame-title">
@@ -97,6 +102,7 @@ export function GameHub({
               🏆 명예의 전당
               <span className="block text-xs font-bold text-slate-500">
                 {info.emoji} {info.shortTitle} TOP 10
+                {info.mode === "multi" && " · 대결 점수"}
               </span>
             </h2>
             <button

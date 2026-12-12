@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { isValidScore, numberGuessScore } from "@/lib/games";
+import { GAMES, isValidScore } from "@/lib/games";
 import {
   firstIssueMessage,
   isHoneypotFilled,
   postInputSchema,
+  pyramidInputSchema,
   scoreInputSchema,
 } from "@/lib/security/validation";
 
@@ -61,39 +62,79 @@ describe("글 입력 검사", () => {
 });
 
 describe("점수 입력 검사", () => {
-  const base = { nickname: "계산왕", website: "" };
+  const base = { nickname: "수학왕" };
 
-  it("게임 종류는 3개만", () => {
-    expect(scoreInputSchema.safeParse({ ...base, game: "speed_quiz", score: 10 }).success).toBe(true);
-    expect(scoreInputSchema.safeParse({ ...base, game: "chess", score: 10 }).success).toBe(false);
+  it("정상 점수", () => {
+    expect(scoreInputSchema.safeParse({ ...base, game: "prime_factor", score: 10 }).success).toBe(true);
   });
 
   it.each([
-    ["speed_quiz", 1, true],
-    ["speed_quiz", 100, true],
-    ["speed_quiz", 0, false],
-    ["speed_quiz", 101, false],
-    ["speed_quiz", 9999, false],
-    ["number_guess", 100, true],
-    ["number_guess", 10, true],
-    ["number_guess", 55, false],
-    ["number_guess", 110, false],
-    ["equation_fill", 200, true],
-    ["equation_fill", 201, false],
-    ["equation_fill", -5, false],
+    ["prime_factor", 1, true],
+    ["prime_factor", 60, true],
+    ["prime_factor", 0, false],
+    ["prime_factor", 61, false],
+    ["prime_factor", 9999, false],
+    ["prime_factor", -5, false],
   ] as const)("%s 점수 %d → %s", (game, score, ok) => {
     expect(scoreInputSchema.safeParse({ ...base, game, score }).success).toBe(ok);
   });
 
-  it("소수·문자열 점수는 거부", () => {
-    expect(scoreInputSchema.safeParse({ ...base, game: "speed_quiz", score: 10.5 }).success).toBe(false);
-    expect(scoreInputSchema.safeParse({ ...base, game: "speed_quiz", score: "10" }).success).toBe(false);
+  it("온라인 대결·없어진 게임 점수는 브라우저에서 저장할 수 없어요", () => {
+    for (const game of ["pyramid", "speed_quiz", "number_guess", "equation_fill", "tetris"]) {
+      expect(scoreInputSchema.safeParse({ ...base, game, score: 5 }).success).toBe(false);
+    }
   });
 
-  it("숫자 맞히기 점수 계산과 검사가 맞아요", () => {
-    for (let attempts = 1; attempts <= 20; attempts += 1) {
-      expect(isValidScore("number_guess", numberGuessScore(attempts))).toBe(true);
+  it("소수·문자열 점수는 거부", () => {
+    expect(scoreInputSchema.safeParse({ ...base, game: "prime_factor", score: 10.5 }).success).toBe(false);
+    expect(scoreInputSchema.safeParse({ ...base, game: "prime_factor", score: "10" }).success).toBe(false);
+  });
+
+  it("수식 피라미드 최고 점수는 5라운드 × 3점", () => {
+    expect(GAMES.pyramid.maxScore).toBe(15);
+    expect(isValidScore("pyramid", 15)).toBe(true);
+    expect(isValidScore("pyramid", 16)).toBe(false);
+  });
+});
+
+describe("수식 피라미드 요청 검사", () => {
+  const token = "A".repeat(43);
+
+  it("정상 요청", () => {
+    expect(pyramidInputSchema.safeParse({ action: "create", nickname: "방장" }).success).toBe(true);
+    expect(pyramidInputSchema.safeParse({ action: "join", code: "123 456", nickname: "친구" }).success).toBe(true);
+    expect(pyramidInputSchema.safeParse({ action: "state", code: "123456", token }).success).toBe(true);
+    expect(pyramidInputSchema.safeParse({ action: "answer", code: "123456", token, round: 1, answers: [12, 4, 5] }).success).toBe(true);
+  });
+
+  it("방 코드·토큰·답 형식이 틀리면 거부", () => {
+    const bad = [
+      { action: "join", code: "12345", nickname: "친구" },
+      { action: "join", code: "abcdef", nickname: "친구" },
+      { action: "state", code: "123456", token: "짧음" },
+      { action: "answer", code: "123456", token, round: 1, answers: [] },
+      { action: "answer", code: "123456", token, round: 1, answers: [1.5] },
+      { action: "answer", code: "123456", token, round: 1, answers: [-1] },
+      { action: "answer", code: "123456", token, round: 1, answers: Array(16).fill(1) },
+      { action: "answer", code: "123456", token, round: 99, answers: [1] },
+      { action: "delete_all", code: "123456", token },
+      { action: "create", nickname: "방장", isHost: true },
+      { action: "state", code: "123456", token, score: 15 },
+    ];
+    for (const body of bad) {
+      expect(pyramidInputSchema.safeParse(body).success).toBe(false);
     }
+  });
+
+  it("닉네임 규칙은 글쓰기와 같아요", () => {
+    expect(pyramidInputSchema.safeParse({ action: "create", nickname: "<script>" }).success).toBe(false);
+    expect(pyramidInputSchema.safeParse({ action: "create", nickname: "가".repeat(13) }).success).toBe(false);
+  });
+
+  it("오류 문구는 한국어만", () => {
+    const result = pyramidInputSchema.safeParse({ action: "join", code: "12", nickname: "친구" });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(firstIssueMessage(result.error)).toBe("방 코드는 숫자 6자리예요.");
   });
 });
 

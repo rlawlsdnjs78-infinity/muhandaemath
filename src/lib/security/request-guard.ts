@@ -15,7 +15,7 @@ export const MAX_BODY_BYTES = 16 * 1024;
 
 export type ApiBody = { ok: boolean; message?: string };
 
-export function jsonResponse(body: ApiBody, status: number): NextResponse<ApiBody> {
+export function jsonResponse<T extends ApiBody>(body: T, status: number): NextResponse<T> {
   return NextResponse.json(body, {
     status,
     headers: { "Cache-Control": "no-store" },

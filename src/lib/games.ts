@@ -1,19 +1,28 @@
 /**
  * 미니게임 공통 설정 (브라우저·서버 모두 사용)
  *
- * 점수 범위는 서버 검사(src/app/api/scores/route.ts)와
+ * 점수 범위는 서버 검사(src/lib/security/validation.ts)와
  * 데이터베이스 제약조건(supabase/schema.sql의 game_scores_score_range)에도
- * 똑같이 들어 있어요. 범위를 바꿀 때는 세 곳을 함께 고쳐 주세요.
+ * 똑같이 들어 있어요. 범위를 바꿀 때는 함께 고쳐 주세요.
  */
 
-export const GAME_IDS = ["speed_quiz", "number_guess", "equation_fill"] as const;
+export const GAME_IDS = ["prime_factor", "pyramid"] as const;
 export type GameId = (typeof GAME_IDS)[number];
+
+/**
+ * 브라우저가 /api/scores로 점수를 저장할 수 있는 게임 (혼자 하는 게임)
+ * 수식 피라미드(온라인 대결)는 서버가 대결 결과를 직접 계산해서 저장하므로 여기에 없어요.
+ */
+export const SUBMITTABLE_GAME_IDS = ["prime_factor"] as const;
+export type SubmittableGameId = (typeof SUBMITTABLE_GAME_IDS)[number];
 
 export type GameInfo = {
   id: GameId;
   title: string;
   shortTitle: string;
   emoji: string;
+  /** single: 혼자 하는 게임, multi: 각자 휴대폰으로 하는 온라인 대결 */
+  mode: "single" | "multi";
   description: string;
   howToPlay: string[];
   /** 점수 뒤에 붙는 단위 */
@@ -24,57 +33,59 @@ export type GameInfo = {
   scoreStep: number;
 };
 
-export const SPEED_QUIZ_SECONDS = 60;
-export const EQUATION_LIVES = 3;
-export const NUMBER_GUESS_MAX = 100;
+/** 스피드 소인수분해 */
+export const PRIME_FACTOR_SECONDS = 60;
+/** 건너뛰기를 누르면 줄어드는 시간(초) */
+export const PRIME_FACTOR_SKIP_PENALTY = 3;
+
+/**
+ * 수식 피라미드 온라인 대결 규칙
+ * 데이터베이스(supabase/schema.sql의 pyramid_rooms 기본값, pyramid_answer 함수)와 같은 값이에요.
+ */
+export const PYRAMID_RULES = {
+  rounds: 5,
+  roundSeconds: 60,
+  countdownSeconds: 3,
+  breakSeconds: 5,
+  minPlayers: 2,
+  maxPlayers: 8,
+  /** 라운드 순위별 점수: 1등 3점, 2등 2점, 그 밖에 맞힌 사람 1점 */
+  points: [3, 2, 1],
+} as const;
 
 export const GAMES: Record<GameId, GameInfo> = {
-  speed_quiz: {
-    id: "speed_quiz",
-    title: "사칙연산 스피드 퀴즈",
-    shortTitle: "스피드 퀴즈",
+  prime_factor: {
+    id: "prime_factor",
+    title: "스피드 소인수분해",
+    shortTitle: "스피드 소인수분해",
     emoji: "⚡",
-    description: "60초 동안 사칙연산 문제를 최대한 많이 맞혀요!",
+    mode: "single",
+    description: "60초 동안 나오는 수를 최대한 많이 소인수분해해요!",
     howToPlay: [
-      "60초 안에 최대한 많은 문제를 풀어요.",
-      "숫자 버튼(또는 키보드)으로 답을 입력하고 확인을 눌러요.",
-      "많이 맞힐수록 문제가 조금씩 어려워져요.",
+      "화면의 수를 소수들의 곱으로 나타내요. 예: 12 = 2×2×3",
+      "× 버튼으로 소수를 이어 쓰고, 같은 소수는 ^로 거듭제곱해도 돼요. 예: 2^2×3",
+      "많이 맞힐수록 수가 커져요. 어려우면 건너뛰기(시간 3초 줄어듦)!",
     ],
-    unit: "문제",
+    unit: "개",
     minScore: 1,
-    maxScore: 100,
+    maxScore: 60,
     scoreStep: 1,
   },
-  number_guess: {
-    id: "number_guess",
-    title: "숫자 맞히기",
-    shortTitle: "숫자 맞히기",
-    emoji: "🎯",
-    description: "1~100 사이의 비밀 숫자를 '크다/작다' 힌트로 맞혀요!",
+  pyramid: {
+    id: "pyramid",
+    title: "수식 피라미드",
+    shortTitle: "수식 피라미드",
+    emoji: "🔺",
+    mode: "multi",
+    description: "친구들과 각자 휴대폰으로 같은 피라미드를 누가 먼저 완성하나 겨뤄요!",
     howToPlay: [
-      "컴퓨터가 1부터 100 사이의 숫자 하나를 숨겨요.",
-      "숫자를 말하면 '더 커요/더 작아요' 힌트를 줘요.",
-      "적은 횟수로 맞힐수록 점수가 높아요. (1번 100점, 2번 90점 …)",
+      "한 명이 방을 만들고, 친구들은 6자리 방 코드로 들어와요. (2~8명)",
+      "위 칸은 바로 아래 두 칸을 더한 값이에요. 빈칸을 모두 채워 제출해요.",
+      "라운드마다 1등 3점, 2등 2점, 그 밖에 맞힌 사람 1점! 5라운드 합계로 순위를 정해요.",
     ],
     unit: "점",
-    minScore: 10,
-    maxScore: 100,
-    scoreStep: 10,
-  },
-  equation_fill: {
-    id: "equation_fill",
-    title: "등식 완성",
-    shortTitle: "등식 완성",
-    emoji: "🧩",
-    description: "빈칸에 들어갈 숫자나 연산 기호를 골라 등식을 완성해요!",
-    howToPlay: [
-      "빈칸(?)에 들어갈 알맞은 숫자나 기호를 4개 중에서 골라요.",
-      "목숨은 3개! 틀리면 하나씩 줄어들어요.",
-      "단계가 올라가면 연산 순서(× ÷ 먼저!)도 생각해야 해요.",
-    ],
-    unit: "문제",
     minScore: 1,
-    maxScore: 200,
+    maxScore: PYRAMID_RULES.rounds * PYRAMID_RULES.points[0],
     scoreStep: 1,
   },
 };
@@ -92,9 +103,4 @@ export function isValidScore(game: GameId, score: number): boolean {
     score <= rule.maxScore &&
     score % rule.scoreStep === 0
   );
-}
-
-/** 숫자 맞히기: 시도 횟수 → 점수 (1번 100점, 2번 90점, … 10번 이상 10점) */
-export function numberGuessScore(attempts: number): number {
-  return Math.max(10, 110 - attempts * 10);
 }

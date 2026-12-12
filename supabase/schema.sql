@@ -2,14 +2,17 @@
 --  무한대수학반 ∞  Supabase 데이터베이스 설정
 --
 --  사용법: Supabase 대시보드 → SQL Editor → 이 파일 내용을 붙여넣고 [Run]
---  여러 번 실행해도 안전하도록 만들었어요. (기존 데이터는 지우지 않아요)
+--  여러 번 실행해도 안전하도록 만들었어요.
+--  (공지·글·점수는 지우지 않아요. 단, 없어진 옛 미니게임
+--   — 스피드 퀴즈·숫자 맞히기·등식 완성 — 의 명예의 전당 기록은 지워요.)
 --
 --  보안 원칙
 --   1. 모든 테이블에 RLS(행 수준 보안)를 켜요.
 --   2. 일반 방문자(anon, authenticated)는 '읽기'만 할 수 있어요.
 --   3. 숨김 처리(is_hidden = true)된 행은 방문자에게 보이지 않아요.
 --   4. 쓰기는 Next.js 서버가 비밀 키(service_role)로만 해요.
---   5. write_logs(도배 방지 기록)는 방문자가 읽을 수도 없어요.
+--   5. write_logs(도배 방지 기록)와 pyramid_*(온라인 대결 방) 테이블은
+--      방문자가 읽을 수도 없어요. (플레이어 비밀 토큰의 해시값이 들어 있어요)
 -- ════════════════════════════════════════════════════════════════════
 
 
@@ -28,19 +31,14 @@ create table if not exists public.notices (
 );
 
 -- 게임 점수 (명예의 전당)
+--   게임 종류·점수 범위 제약조건은 아래 '1-1'에서 만들어요. (게임이 바뀌어도 다시 실행하면 맞춰져요)
 create table if not exists public.game_scores (
   id          bigint generated always as identity primary key,
-  game        text        not null check (game in ('speed_quiz', 'number_guess', 'equation_fill')),
+  game        text        not null,
   nickname    text        not null check (char_length(nickname) between 1 and 12),
   score       integer     not null,
   is_hidden   boolean     not null default false,  -- 부적절한 닉네임 기록 숨기기
-  created_at  timestamptz not null default now(),
-  -- 게임별로 나올 수 있는 점수 범위 (src/lib/games.ts와 같은 값)
-  constraint game_scores_score_range check (
-       (game = 'speed_quiz'    and score between 1  and 100)
-    or (game = 'number_guess'  and score between 10 and 100 and score % 10 = 0)
-    or (game = 'equation_fill' and score between 1  and 200)
-  )
+  created_at  timestamptz not null default now()
 );
 
 -- 요리조리 게시판
@@ -57,12 +55,87 @@ create table if not exists public.yorijori_posts (
 );
 
 -- 도배 방지 기록 (IP 주소 원본이 아닌 HMAC-SHA256 해시값만 저장, 하루 지나면 자동 삭제)
+--   action 종류 제약조건은 아래 '1-1'에서 만들어요.
 create table if not exists public.write_logs (
   id          bigint generated always as identity primary key,
   ip_hash     text        not null check (ip_hash ~ '^[0-9a-f]{64}$'),
-  action      text        not null check (action in ('post', 'score')),
+  action      text        not null,
   created_at  timestamptz not null default now()
 );
+
+-- 수식 피라미드 온라인 대결: 방
+--   rounds에는 라운드별 문제와 정답이 들어 있어서 서버만 읽어요.
+--   방은 만든 지 6시간이 지나면 자동으로 지워져요.
+create table if not exists public.pyramid_rooms (
+  id                 bigint generated always as identity primary key,
+  code               text        not null check (code ~ '^[0-9]{6}$'),          -- 6자리 방 코드
+  status             text        not null default 'lobby'
+                                 check (status in ('lobby', 'playing', 'finished')),
+  host_player_id     bigint,                                                      -- 방장
+  -- 게임 규칙 (src/lib/games.ts의 PYRAMID_RULES와 같은 값)
+  total_rounds       smallint    not null default 5  check (total_rounds between 1 and 5),
+  round_seconds      smallint    not null default 60 check (round_seconds between 10 and 300),
+  countdown_seconds  smallint    not null default 3  check (countdown_seconds between 0 and 10),
+  break_seconds      smallint    not null default 5  check (break_seconds between 1 and 30),
+  max_players        smallint    not null default 8  check (max_players between 2 and 30),
+  rounds             jsonb,                                                       -- [{rows, cells, solution}, …]
+  current_round      smallint    not null default 0,
+  round_started_at   timestamptz,
+  round_closed_at    timestamptz,
+  created_at         timestamptz not null default now(),
+  finished_at        timestamptz
+);
+
+-- 수식 피라미드 온라인 대결: 참가자
+--   token_hash: 참가할 때 받은 비밀 토큰의 SHA-256 해시 (토큰 원본은 저장하지 않아요)
+create table if not exists public.pyramid_players (
+  id              bigint generated always as identity primary key,
+  room_id         bigint      not null references public.pyramid_rooms (id) on delete cascade,
+  nickname        text        not null check (char_length(nickname) between 1 and 12),
+  token_hash      text        not null unique check (token_hash ~ '^[0-9a-f]{64}$'),
+  score           integer     not null default 0 check (score >= 0),
+  joined_at       timestamptz not null default now(),
+  last_seen_at    timestamptz not null default now(),
+  last_answer_at  timestamptz,
+  left_at         timestamptz
+);
+
+-- 수식 피라미드 온라인 대결: 라운드별로 맞힌 기록 (순위·점수)
+create table if not exists public.pyramid_solves (
+  room_id    bigint      not null references public.pyramid_rooms (id) on delete cascade,
+  round      smallint    not null,
+  player_id  bigint      not null references public.pyramid_players (id) on delete cascade,
+  rank       smallint    not null check (rank >= 1),
+  points     smallint    not null check (points between 0 and 3),
+  solved_at  timestamptz not null default now(),
+  primary key (room_id, round, player_id)
+);
+
+
+-- ────────────────────────────────────────────────────────────────────
+-- 1-1. 게임 종류·점수 범위·도배 방지 동작 제약조건 (다시 실행하면 최신 규칙으로 맞춰져요)
+-- ────────────────────────────────────────────────────────────────────
+
+alter table public.game_scores drop constraint if exists game_scores_game_check;
+alter table public.game_scores drop constraint if exists game_scores_score_range;
+
+-- 없어진 옛 미니게임의 기록은 지워요. (지우지 않으면 아래 제약조건을 만들 수 없어요)
+delete from public.game_scores where game not in ('prime_factor', 'pyramid');
+
+alter table public.game_scores
+  add constraint game_scores_game_check check (game in ('prime_factor', 'pyramid'));
+
+-- 게임별로 나올 수 있는 점수 범위 (src/lib/games.ts와 같은 값)
+--   스피드 소인수분해: 맞힌 개수 1~60 / 수식 피라미드: 대결 점수 1~15 (5라운드 × 최대 3점)
+alter table public.game_scores
+  add constraint game_scores_score_range check (
+       (game = 'prime_factor' and score between 1 and 60)
+    or (game = 'pyramid'      and score between 1 and 15)
+  );
+
+alter table public.write_logs drop constraint if exists write_logs_action_check;
+alter table public.write_logs
+  add constraint write_logs_action_check check (action in ('post', 'score', 'room', 'join'));
 
 
 -- ────────────────────────────────────────────────────────────────────
@@ -81,6 +154,12 @@ create index if not exists write_logs_lookup_idx
   on public.write_logs (ip_hash, action, created_at desc);
 create index if not exists write_logs_created_idx
   on public.write_logs (created_at);
+create unique index if not exists pyramid_rooms_active_code_idx
+  on public.pyramid_rooms (code) where status <> 'finished';   -- 진행 중인 방끼리는 코드가 겹치지 않게
+create index if not exists pyramid_rooms_created_idx
+  on public.pyramid_rooms (created_at);
+create unique index if not exists pyramid_players_nickname_idx
+  on public.pyramid_players (room_id, lower(nickname));          -- 한 방 안에서는 닉네임이 겹치지 않게
 
 
 -- ────────────────────────────────────────────────────────────────────
@@ -117,21 +196,24 @@ create trigger yorijori_posts_teacher_comment
 -- ────────────────────────────────────────────────────────────────────
 
 -- 혹시 열려 있을지 모르는 쓰기 권한을 모두 회수
-revoke all on table public.notices, public.game_scores, public.yorijori_posts, public.write_logs
+revoke all on table public.notices, public.game_scores, public.yorijori_posts, public.write_logs,
+  public.pyramid_rooms, public.pyramid_players, public.pyramid_solves
   from anon, authenticated;
 
 -- 번호 생성기(시퀀스)도 방문자는 쓸 수 없게
 revoke all on sequence public.notices_id_seq, public.game_scores_id_seq,
-  public.yorijori_posts_id_seq, public.write_logs_id_seq
+  public.yorijori_posts_id_seq, public.write_logs_id_seq,
+  public.pyramid_rooms_id_seq, public.pyramid_players_id_seq
   from anon, authenticated;
 
--- 방문자: 공개 테이블 '읽기'만 (write_logs는 읽기도 불가)
+-- 방문자: 공개 테이블 '읽기'만 (write_logs, pyramid_* 는 읽기도 불가)
 grant select on table public.notices, public.game_scores, public.yorijori_posts
   to anon, authenticated;
 
 -- 서버(비밀 키 = service_role)
 grant select, insert, update, delete
-  on table public.notices, public.game_scores, public.yorijori_posts, public.write_logs
+  on table public.notices, public.game_scores, public.yorijori_posts, public.write_logs,
+    public.pyramid_rooms, public.pyramid_players, public.pyramid_solves
   to service_role;
 
 
@@ -143,6 +225,9 @@ alter table public.notices        enable row level security;
 alter table public.game_scores    enable row level security;
 alter table public.yorijori_posts enable row level security;
 alter table public.write_logs     enable row level security;
+alter table public.pyramid_rooms   enable row level security;
+alter table public.pyramid_players enable row level security;
+alter table public.pyramid_solves  enable row level security;
 
 -- 공지: 숨기지 않은 것만 읽기
 drop policy if exists "방문자는 숨기지 않은 공지만 읽기" on public.notices;
@@ -165,7 +250,7 @@ create policy "방문자는 숨기지 않은 글만 읽기"
   to anon, authenticated
   using (is_hidden = false);
 
--- write_logs: 정책 없음 → 방문자는 읽기·쓰기 모두 불가 (service_role만 사용)
+-- write_logs, pyramid_*: 정책 없음 → 방문자는 읽기·쓰기 모두 불가 (service_role만 사용)
 -- insert / update / delete 정책은 어떤 테이블에도 만들지 않아요 → 방문자는 쓰기 불가
 
 
@@ -223,8 +308,608 @@ revoke all on function public.claim_write_slot(text, text, integer) from public,
 grant execute on function public.claim_write_slot(text, text, integer) to service_role;
 
 
+-- 여러 번 허용하는 도배 방지 (방 만들기·방 들어가기)
+--   같은 사용자(ip_hash)가 p_window_seconds 안에 p_max_count번까지만 통과해요.
+--   학교에서는 반 전체가 같은 IP로 보일 수 있어서, 1번만이 아니라 넉넉한 횟수를 허용해요.
+create or replace function public.claim_write_quota(
+  p_ip_hash        text,
+  p_action         text,
+  p_window_seconds integer,
+  p_max_count      integer
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_count integer;
+begin
+  if p_ip_hash is null or p_ip_hash !~ '^[0-9a-f]{64}$' then
+    raise exception 'invalid ip hash';
+  end if;
+  if p_action is null or p_action not in ('room', 'join') then
+    raise exception 'invalid action';
+  end if;
+  if p_window_seconds is null or p_window_seconds < 1 or p_window_seconds > 3600 then
+    raise exception 'invalid window';
+  end if;
+  if p_max_count is null or p_max_count < 1 or p_max_count > 1000 then
+    raise exception 'invalid max count';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(p_ip_hash || ':' || p_action, 0));
+
+  select count(*) into v_count
+    from public.write_logs
+   where ip_hash = p_ip_hash
+     and action = p_action
+     and created_at > now() - make_interval(secs => p_window_seconds);
+
+  if v_count >= p_max_count then
+    return false;
+  end if;
+
+  insert into public.write_logs (ip_hash, action) values (p_ip_hash, p_action);
+  delete from public.write_logs where created_at < now() - interval '1 day';
+  return true;
+end;
+$$;
+
+revoke all on function public.claim_write_quota(text, text, integer, integer) from public, anon, authenticated;
+grant execute on function public.claim_write_quota(text, text, integer, integer) to service_role;
+
+
 -- ────────────────────────────────────────────────────────────────────
--- 7. 첫 공지 (테이블이 비어 있을 때만 1개 추가)
+-- 7. 수식 피라미드 온라인 대결 함수 (서버만 실행 가능)
+--
+--   • 게임 진행(라운드 시작·끝, 순위, 점수)은 모두 데이터베이스 시계(now())로 판단해요.
+--   • 방 하나의 요청은 그 방 행을 잠가(for update) 한 줄로 세워 처리하므로
+--     여러 명이 동시에 정답을 내도 순위가 겹치지 않아요.
+--   • 참가자는 비밀 토큰의 해시값(p_token_hash)으로 확인해요.
+--   • 대결이 끝나면 1점 이상인 참가자의 점수를 game_scores(명예의 전당)에 저장해요.
+--     점수는 서버가 직접 계산하므로 브라우저에서 위조할 수 없어요.
+-- ────────────────────────────────────────────────────────────────────
+
+-- 방장이 나갔거나 대기실에서 빠졌으면 가장 먼저 들어온 사람에게 방장을 넘겨요.
+-- 남은 사람이 없으면 방을 닫아요. (호출하는 쪽에서 방 행을 잠근 상태여야 해요)
+create or replace function public.pyramid_fix_host(p_room_id bigint)
+returns void
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_host bigint;
+begin
+  select host_player_id into v_host from public.pyramid_rooms where id = p_room_id;
+
+  if exists (
+    select 1 from public.pyramid_players
+     where id = v_host and room_id = p_room_id and left_at is null
+  ) then
+    return;
+  end if;
+
+  select id into v_host
+    from public.pyramid_players
+   where room_id = p_room_id and left_at is null
+   order by joined_at, id
+   limit 1;
+
+  if v_host is null then
+    update public.pyramid_rooms
+       set status = 'finished', finished_at = now(), host_player_id = null
+     where id = p_room_id and status <> 'finished';
+  else
+    update public.pyramid_rooms set host_player_id = v_host where id = p_room_id;
+  end if;
+end;
+$$;
+
+-- 시간에 따라 게임을 다음 단계로 넘겨요. (호출하는 쪽에서 방 행을 잠근 상태여야 해요)
+--   대기실: 90초 넘게 연락이 없는 사람(창을 닫은 사람)은 빼요.
+--   라운드 중: 시간이 다 됐거나 연결된 사람이 모두 맞혔으면 라운드를 끝내요.
+--   쉬는 시간이 끝나면: 다음 라운드를 시작하거나, 마지막이면 대결을 끝내고 점수를 저장해요.
+create or replace function public.pyramid_advance(p_room_id bigint)
+returns void
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  r public.pyramid_rooms%rowtype;
+begin
+  select * into r from public.pyramid_rooms where id = p_room_id;
+  if not found then
+    return;
+  end if;
+
+  if r.status = 'lobby' then
+    delete from public.pyramid_players
+     where room_id = r.id and last_seen_at < now() - interval '90 seconds';
+    perform public.pyramid_fix_host(r.id);
+    return;
+  end if;
+
+  if r.status <> 'playing' then
+    return;
+  end if;
+
+  if r.round_closed_at is null and now() >= r.round_started_at then
+    if now() >= r.round_started_at + make_interval(secs => r.round_seconds) then
+      r.round_closed_at := r.round_started_at + make_interval(secs => r.round_seconds);
+      update public.pyramid_rooms set round_closed_at = r.round_closed_at where id = r.id;
+    elsif not exists (
+      select 1
+        from public.pyramid_players p
+       where p.room_id = r.id
+         and p.left_at is null
+         and p.last_seen_at > now() - interval '10 seconds'
+         and not exists (
+           select 1 from public.pyramid_solves s
+            where s.room_id = r.id and s.round = r.current_round and s.player_id = p.id
+         )
+    ) then
+      r.round_closed_at := now();
+      update public.pyramid_rooms set round_closed_at = r.round_closed_at where id = r.id;
+    end if;
+  end if;
+
+  if r.round_closed_at is not null
+     and now() >= r.round_closed_at + make_interval(secs => r.break_seconds) then
+    if r.current_round < r.total_rounds then
+      update public.pyramid_rooms
+         set current_round    = current_round + 1,
+             round_started_at = now() + make_interval(secs => r.countdown_seconds),
+             round_closed_at  = null
+       where id = r.id;
+    else
+      update public.pyramid_rooms
+         set status = 'finished', finished_at = now()
+       where id = r.id;
+
+      insert into public.game_scores (game, nickname, score)
+      select 'pyramid', p.nickname, p.score
+        from public.pyramid_players p
+       where p.room_id = r.id
+         and p.left_at is null
+         and p.score between 1 and 15;
+    end if;
+  end if;
+end;
+$$;
+
+-- 방 만들기: 코드가 이미 쓰이고 있으면 false (서버가 다른 코드로 다시 시도해요)
+create or replace function public.pyramid_create_room(
+  p_code       text,
+  p_nickname   text,
+  p_token_hash text
+)
+returns boolean
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_room   bigint;
+  v_player bigint;
+begin
+  if p_code is null or p_code !~ '^[0-9]{6}$' then
+    raise exception 'invalid code';
+  end if;
+  if p_nickname is null or char_length(p_nickname) not between 1 and 12 then
+    raise exception 'invalid nickname';
+  end if;
+  if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
+    raise exception 'invalid token';
+  end if;
+
+  -- 개인정보 최소 보관: 만든 지 6시간이 지난 방은 참가자 기록과 함께 지워요.
+  delete from public.pyramid_rooms where created_at < now() - interval '6 hours';
+
+  begin
+    insert into public.pyramid_rooms (code) values (p_code) returning id into v_room;
+  exception when unique_violation then
+    return false;
+  end;
+
+  insert into public.pyramid_players (room_id, nickname, token_hash)
+  values (v_room, p_nickname, p_token_hash)
+  returning id into v_player;
+
+  update public.pyramid_rooms set host_player_id = v_player where id = v_room;
+  return true;
+end;
+$$;
+
+-- 방 들어가기: 'ok' | 'not_found' | 'started' | 'full' | 'nickname_taken'
+create or replace function public.pyramid_join(
+  p_code       text,
+  p_nickname   text,
+  p_token_hash text
+)
+returns text
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  r       public.pyramid_rooms%rowtype;
+  v_count integer;
+begin
+  if p_code is null or p_code !~ '^[0-9]{6}$' then
+    raise exception 'invalid code';
+  end if;
+  if p_nickname is null or char_length(p_nickname) not between 1 and 12 then
+    raise exception 'invalid nickname';
+  end if;
+  if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
+    raise exception 'invalid token';
+  end if;
+
+  select * into r from public.pyramid_rooms
+   where code = p_code and status <> 'finished'
+   for update;
+  if not found then
+    return 'not_found';
+  end if;
+
+  perform public.pyramid_advance(r.id);
+  select * into r from public.pyramid_rooms where id = r.id;
+
+  if r.status = 'finished' then
+    return 'not_found';
+  end if;
+  if r.status <> 'lobby' then
+    return 'started';
+  end if;
+
+  select count(*) into v_count
+    from public.pyramid_players
+   where room_id = r.id and left_at is null;
+  if v_count >= r.max_players then
+    return 'full';
+  end if;
+
+  if exists (
+    select 1 from public.pyramid_players
+     where room_id = r.id and lower(nickname) = lower(p_nickname)
+  ) then
+    return 'nickname_taken';
+  end if;
+
+  insert into public.pyramid_players (room_id, nickname, token_hash)
+  values (r.id, p_nickname, p_token_hash);
+  return 'ok';
+end;
+$$;
+
+-- 게임 시작 (방장만): 'ok' | 'not_found' | 'not_host' | 'not_lobby' | 'need_players'
+--   p_rounds: 서버가 만든 라운드별 문제와 정답 [{rows, cells, solution}, …]
+create or replace function public.pyramid_start(
+  p_code       text,
+  p_token_hash text,
+  p_rounds     jsonb
+)
+returns text
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  r         public.pyramid_rooms%rowtype;
+  v_room_id bigint;
+  v_player  bigint;
+  v_count   integer;
+  v_round   jsonb;
+begin
+  select room_id into v_room_id
+    from public.pyramid_players
+   where token_hash = p_token_hash and left_at is null;
+  if not found then
+    return 'not_found';
+  end if;
+
+  select * into r from public.pyramid_rooms where id = v_room_id and code = p_code for update;
+  if not found then
+    return 'not_found';
+  end if;
+
+  perform public.pyramid_advance(r.id);
+  select * into r from public.pyramid_rooms where id = r.id;
+
+  select id into v_player
+    from public.pyramid_players
+   where token_hash = p_token_hash and room_id = r.id and left_at is null;
+  if not found then
+    return 'not_found';
+  end if;
+  if r.status <> 'lobby' then
+    return 'not_lobby';
+  end if;
+  if r.host_player_id is distinct from v_player then
+    return 'not_host';
+  end if;
+
+  select count(*) into v_count
+    from public.pyramid_players
+   where room_id = r.id and left_at is null;
+  if v_count < 2 then
+    return 'need_players';
+  end if;
+
+  -- 서버가 보낸 문제 형식 확인
+  if jsonb_typeof(p_rounds) is distinct from 'array' or jsonb_array_length(p_rounds) < r.total_rounds then
+    raise exception 'invalid rounds';
+  end if;
+  for v_round in select value from jsonb_array_elements(p_rounds) loop
+    if jsonb_typeof(v_round -> 'cells') is distinct from 'array'
+       or jsonb_typeof(v_round -> 'solution') is distinct from 'array'
+       or jsonb_array_length(v_round -> 'cells') not in (6, 10, 15)
+       or jsonb_array_length(v_round -> 'cells') <> jsonb_array_length(v_round -> 'solution') then
+      raise exception 'invalid rounds';
+    end if;
+  end loop;
+
+  update public.pyramid_rooms
+     set status           = 'playing',
+         rounds           = p_rounds,
+         current_round    = 1,
+         round_started_at = now() + make_interval(secs => r.countdown_seconds),
+         round_closed_at  = null
+   where id = r.id;
+  return 'ok';
+end;
+$$;
+
+-- 현재 상태 (참가자 화면이 1초쯤마다 불러요). 방이 없거나 참가자가 아니면 null
+--   문제는 라운드 시작 시각이 된 뒤에만, 정답은 라운드가 끝난 뒤에만 보내요.
+create or replace function public.pyramid_state(
+  p_code       text,
+  p_token_hash text
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  r          public.pyramid_rooms%rowtype;
+  v_room_id  bigint;
+  v_player   bigint;
+  v_cells    jsonb;
+  v_solution jsonb;
+  v_players  jsonb;
+begin
+  select room_id into v_room_id
+    from public.pyramid_players
+   where token_hash = p_token_hash and left_at is null;
+  if not found then
+    return null;
+  end if;
+
+  select * into r from public.pyramid_rooms where id = v_room_id and code = p_code for update;
+  if not found then
+    return null;
+  end if;
+
+  update public.pyramid_players
+     set last_seen_at = now()
+   where token_hash = p_token_hash
+     and room_id = r.id
+     and left_at is null
+     and last_seen_at < now() - interval '2 seconds';
+
+  perform public.pyramid_advance(r.id);
+  select * into r from public.pyramid_rooms where id = r.id;
+
+  select id into v_player
+    from public.pyramid_players
+   where token_hash = p_token_hash and room_id = r.id and left_at is null;
+  if not found then
+    return null;
+  end if;
+
+  if r.status = 'playing' and r.current_round >= 1 and now() >= r.round_started_at then
+    v_cells := r.rounds -> (r.current_round - 1) -> 'cells';
+    if r.round_closed_at is not null then
+      v_solution := r.rounds -> (r.current_round - 1) -> 'solution';
+    end if;
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'id',        p.id,
+           'nickname',  p.nickname,
+           'score',     p.score,
+           'isHost',    p.id = r.host_player_id,
+           'isMe',      p.id = v_player,
+           'connected', p.last_seen_at > now() - interval '10 seconds',
+           'left',      p.left_at is not null,
+           'rank',      s.rank,
+           'points',    s.points
+         ) order by p.score desc, p.joined_at, p.id), '[]'::jsonb)
+    into v_players
+    from public.pyramid_players p
+    left join public.pyramid_solves s
+      on s.room_id = r.id and s.round = r.current_round and s.player_id = p.id
+   where p.room_id = r.id;
+
+  return jsonb_build_object(
+    'now',            floor(extract(epoch from now()) * 1000),
+    'code',           r.code,
+    'status',         r.status,
+    'meId',           v_player,
+    'isHost',         r.host_player_id = v_player,
+    'round',          r.current_round,
+    'totalRounds',    r.total_rounds,
+    'roundSeconds',   r.round_seconds,
+    'breakSeconds',   r.break_seconds,
+    'maxPlayers',     r.max_players,
+    'roundStartsAt',  floor(extract(epoch from r.round_started_at) * 1000),
+    'roundClosedAt',  floor(extract(epoch from r.round_closed_at) * 1000),
+    'cells',          v_cells,
+    'solution',       v_solution,
+    'players',        v_players
+  );
+end;
+$$;
+
+-- 답 내기: {result: 'correct'|'wrong'|'already'|'closed'|'too_fast'|'not_found', rank, points}
+--   p_answers: 빈칸에 쓴 수 (칸 번호가 작은 빈칸부터 차례로)
+create or replace function public.pyramid_answer(
+  p_code       text,
+  p_token_hash text,
+  p_round      integer,
+  p_answers    integer[]
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  r          public.pyramid_rooms%rowtype;
+  v_room_id  bigint;
+  v_player   bigint;
+  v_last     timestamptz;
+  v_expected integer[];
+  v_rank     integer;
+  v_points   integer;
+begin
+  select room_id into v_room_id
+    from public.pyramid_players
+   where token_hash = p_token_hash and left_at is null;
+  if not found then
+    return jsonb_build_object('result', 'not_found');
+  end if;
+
+  select * into r from public.pyramid_rooms where id = v_room_id and code = p_code for update;
+  if not found then
+    return jsonb_build_object('result', 'not_found');
+  end if;
+
+  perform public.pyramid_advance(r.id);
+  select * into r from public.pyramid_rooms where id = r.id;
+
+  select id, last_answer_at into v_player, v_last
+    from public.pyramid_players
+   where token_hash = p_token_hash and room_id = r.id and left_at is null;
+  if not found then
+    return jsonb_build_object('result', 'not_found');
+  end if;
+
+  if r.status <> 'playing'
+     or r.current_round <> p_round
+     or r.round_closed_at is not null
+     or now() < r.round_started_at then
+    return jsonb_build_object('result', 'closed');
+  end if;
+
+  select rank, points into v_rank, v_points
+    from public.pyramid_solves
+   where room_id = r.id and round = r.current_round and player_id = v_player;
+  if found then
+    return jsonb_build_object('result', 'already', 'rank', v_rank, 'points', v_points);
+  end if;
+
+  -- 마구 눌러 맞히기 방지: 0.7초에 한 번만
+  if v_last is not null and v_last > now() - interval '700 milliseconds' then
+    return jsonb_build_object('result', 'too_fast');
+  end if;
+  update public.pyramid_players set last_answer_at = now() where id = v_player;
+
+  select coalesce(array_agg((s.value #>> '{}')::integer order by c.ord), '{}')
+    into v_expected
+    from jsonb_array_elements(r.rounds -> (r.current_round - 1) -> 'cells') with ordinality as c(value, ord)
+    join jsonb_array_elements(r.rounds -> (r.current_round - 1) -> 'solution') with ordinality as s(value, ord)
+      on s.ord = c.ord
+   where c.value = 'null'::jsonb;
+
+  if p_answers is distinct from v_expected then
+    return jsonb_build_object('result', 'wrong');
+  end if;
+
+  select count(*) + 1 into v_rank
+    from public.pyramid_solves
+   where room_id = r.id and round = r.current_round;
+  -- 1등 3점, 2등 2점, 그 밖에 맞힌 사람 1점 (src/lib/games.ts의 PYRAMID_RULES.points와 같은 값)
+  v_points := case v_rank when 1 then 3 when 2 then 2 else 1 end;
+
+  insert into public.pyramid_solves (room_id, round, player_id, rank, points)
+  values (r.id, r.current_round, v_player, v_rank, v_points);
+  update public.pyramid_players set score = score + v_points where id = v_player;
+
+  -- 모두 맞혔으면 라운드를 끝내요.
+  perform public.pyramid_advance(r.id);
+
+  return jsonb_build_object('result', 'correct', 'rank', v_rank, 'points', v_points);
+end;
+$$;
+
+-- 방 나가기
+--   대기실이면 참가자 기록을 지우고, 대결 중이면 '나감'으로 표시해요. (명예의 전당에는 저장 안 됨)
+create or replace function public.pyramid_leave(
+  p_code       text,
+  p_token_hash text
+)
+returns void
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  r         public.pyramid_rooms%rowtype;
+  v_room_id bigint;
+begin
+  select room_id into v_room_id
+    from public.pyramid_players
+   where token_hash = p_token_hash and left_at is null;
+  if not found then
+    return;
+  end if;
+
+  select * into r from public.pyramid_rooms where id = v_room_id and code = p_code for update;
+  if not found then
+    return;
+  end if;
+
+  if r.status = 'lobby' then
+    delete from public.pyramid_players where token_hash = p_token_hash and room_id = r.id;
+  elsif r.status = 'playing' then
+    update public.pyramid_players set left_at = now()
+     where token_hash = p_token_hash and room_id = r.id;
+  else
+    return;
+  end if;
+
+  perform public.pyramid_fix_host(r.id);
+  perform public.pyramid_advance(r.id);
+end;
+$$;
+
+-- 방문자는 위 함수들을 실행할 수 없어요. (서버의 비밀 키로만 실행)
+revoke all on function public.pyramid_fix_host(bigint)                      from public, anon, authenticated;
+revoke all on function public.pyramid_advance(bigint)                       from public, anon, authenticated;
+revoke all on function public.pyramid_create_room(text, text, text)         from public, anon, authenticated;
+revoke all on function public.pyramid_join(text, text, text)                from public, anon, authenticated;
+revoke all on function public.pyramid_start(text, text, jsonb)              from public, anon, authenticated;
+revoke all on function public.pyramid_state(text, text)                     from public, anon, authenticated;
+revoke all on function public.pyramid_answer(text, text, integer, integer[]) from public, anon, authenticated;
+revoke all on function public.pyramid_leave(text, text)                     from public, anon, authenticated;
+
+grant execute on function public.pyramid_fix_host(bigint)                      to service_role;
+grant execute on function public.pyramid_advance(bigint)                       to service_role;
+grant execute on function public.pyramid_create_room(text, text, text)         to service_role;
+grant execute on function public.pyramid_join(text, text, text)                to service_role;
+grant execute on function public.pyramid_start(text, text, jsonb)              to service_role;
+grant execute on function public.pyramid_state(text, text)                     to service_role;
+grant execute on function public.pyramid_answer(text, text, integer, integer[]) to service_role;
+grant execute on function public.pyramid_leave(text, text)                     to service_role;
+
+
+-- ────────────────────────────────────────────────────────────────────
+-- 8. 첫 공지 (테이블이 비어 있을 때만 1개 추가)
 -- ────────────────────────────────────────────────────────────────────
 
 insert into public.notices (title, content, is_pinned)

@@ -28,6 +28,16 @@ export const RATE_LIMIT_SECONDS = {
   score: 10,
 } as const;
 
+/**
+ * 수식 피라미드 방 만들기·들어가기 횟수 제한 (같은 IP 기준)
+ * 학교에서는 반 전체가 같은 IP로 보일 수 있어서 '1번만'이 아니라 넉넉하게 허용해요.
+ * 방 코드를 마구 넣어 보는 것(무작위 대입)도 이 제한으로 막아요.
+ */
+export const RATE_LIMIT_QUOTAS = {
+  room: { windowSeconds: 600, maxCount: 30 }, // 10분에 방 30개
+  join: { windowSeconds: 60, maxCount: 60 }, // 1분에 60번
+} as const;
+
 /** 브라우저에 보여 줄 일반 오류 문구 (DB·코드 정보는 절대 노출하지 않아요) */
 export const GENERIC_ERROR_MESSAGE = "잠시 후 다시 시도해 주세요.";
 

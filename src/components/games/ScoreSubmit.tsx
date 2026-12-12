@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Honeypot } from "@/components/Honeypot";
 import { postJson } from "@/lib/client-api";
-import { GAMES, isValidScore, type GameId } from "@/lib/games";
+import { GAMES, isValidScore, type SubmittableGameId } from "@/lib/games";
 import { LIMITS } from "@/lib/limits";
 import { readSavedNickname, saveNickname } from "@/lib/nickname-storage";
 
@@ -16,7 +16,7 @@ export function ScoreSubmit({
   score,
   onSaved,
 }: {
-  game: GameId;
+  game: SubmittableGameId;
   score: number;
   onSaved: () => void;
 }) {

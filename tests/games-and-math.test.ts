@@ -1,55 +1,147 @@
 import { describe, expect, it } from "vitest";
 
-import { evaluate, makeEquationQuestion, OPS, type Token } from "@/lib/games/equation";
-import { makeSpeedQuestion } from "@/lib/games/speed-quiz";
+import { appendFactorKey } from "@/components/games/FactorPad";
+import {
+  checkFactorization,
+  factorHint,
+  formatFactorization,
+  hasFinalConsonant,
+  isPrime,
+  makeFactorQuestion,
+  parseFactorInput,
+  primeFactorLevel,
+} from "@/lib/games/prime-factor";
 import { excerptSegments, splitMath } from "@/lib/math-segments";
+import {
+  blankIndices,
+  buildSolution,
+  cellCount,
+  cellIndex,
+  makePyramidRound,
+  rowsFromCellCount,
+  solveStepByStep,
+} from "@/lib/pyramid/puzzle";
 import { getClientIp, hashIp } from "@/lib/security/ip-hash";
 
-describe("등식 완성 문제", () => {
-  it("모든 단계에서 정답이 보기 중 정확히 하나", () => {
-    for (const score of [0, 6, 13, 30]) {
-      for (let i = 0; i < 400; i += 1) {
-        const q = makeEquationQuestion(score);
-        expect(q.choices).toHaveLength(4);
-        expect(new Set(q.choices).size).toBe(4);
-        const correct = q.choices.filter((choice) => {
-          const trial = q.tokens.map((token, index): Token => {
-            if (index !== q.blankIndex) return token;
-            return q.blankKind === "op"
-              ? { kind: "op", value: choice as (typeof OPS)[number] }
-              : { kind: "num", value: Number(choice) };
-          });
-          const value = evaluate(trial);
-          return value !== null && Math.abs(value.value - q.result) < 1e-9;
-        });
-        expect(correct).toEqual([q.answer]);
-        expect(Number.isInteger(q.result)).toBe(true);
-        expect(q.result).toBeGreaterThanOrEqual(0);
+describe("스피드 소인수분해: 문제", () => {
+  it("모든 단계에서 정답은 소수들의 곱이고 범위 안", () => {
+    const maxN = [50, 200, 1000, 5000];
+    for (const level of [1, 2, 3, 4]) {
+      for (let i = 0; i < 500; i += 1) {
+        const q = makeFactorQuestion(level);
+        expect(q.factors.length).toBeGreaterThanOrEqual(2);
+        expect(q.factors.every(isPrime)).toBe(true);
+        expect(q.factors.reduce((a, b) => a * b, 1)).toBe(q.n);
+        expect(q.n).toBeLessThanOrEqual(maxN[level - 1]);
+        expect([...q.factors].sort((a, b) => a - b)).toEqual(q.factors);
       }
     }
   });
 
-  it("곱셈·나눗셈 먼저 계산", () => {
-    const tokens: Token[] = [
-      { kind: "num", value: 3 },
-      { kind: "op", value: "+" },
-      { kind: "num", value: 4 },
-      { kind: "op", value: "×" },
-      { kind: "num", value: 2 },
-    ];
-    expect(evaluate(tokens)?.value).toBe(11);
+  it("바로 앞 문제와 같은 수는 피해요", () => {
+    for (let i = 0; i < 300; i += 1) {
+      const first = makeFactorQuestion(1);
+      expect(makeFactorQuestion(1, first.n).n).not.toBe(first.n);
+    }
+  });
+
+  it("맞힌 개수에 따라 단계가 올라가요", () => {
+    expect([0, 3, 4, 9, 10, 17, 18, 60].map(primeFactorLevel)).toEqual([1, 1, 2, 2, 3, 3, 4, 4]);
   });
 });
 
-describe("스피드 퀴즈 문제", () => {
-  it("답은 항상 0 이상의 정수", () => {
-    for (const level of [1, 2, 3]) {
-      for (let i = 0; i < 500; i += 1) {
-        const q = makeSpeedQuestion(level);
-        expect(Number.isInteger(q.answer)).toBe(true);
-        expect(q.answer).toBeGreaterThanOrEqual(0);
+describe("스피드 소인수분해: 답 확인", () => {
+  it("여러 가지 쓰는 법을 모두 받아요", () => {
+    for (const text of ["2×2×2×3×3×5", "2^3×3^2×5", "5×3×2^3×3", "2*2*2*3*3*5", "2x2x2x3x3x5", " 2 × 2^2 × 3^2 × 5 "]) {
+      expect(checkFactorization(360, text)).toEqual({ ok: true });
+    }
+  });
+
+  it("틀린 이유를 알려 줘요", () => {
+    expect(checkFactorization(12, "4×3")).toEqual({ ok: false, reason: "not_prime", value: 4 });
+    expect(checkFactorization(12, "1×2×2×3")).toEqual({ ok: false, reason: "not_prime", value: 1 });
+    expect(checkFactorization(12, "2×3")).toEqual({ ok: false, reason: "product", product: 6 });
+    expect(checkFactorization(12, "12")).toEqual({ ok: false, reason: "not_prime", value: 12 });
+    expect(checkFactorization(12, "2××3").ok).toBe(false);
+    expect(checkFactorization(12, "2^×3")).toEqual({ ok: false, reason: "format" });
+    expect(checkFactorization(12, "")).toEqual({ ok: false, reason: "format" });
+    expect(checkFactorization(12, "2^0×3")).toEqual({ ok: false, reason: "format" });
+    expect(factorHint(12, checkFactorization(12, "2×3"))).toBe("곱하면 6이에요. 12가 되어야 해요.");
+    expect(factorHint(15, checkFactorization(15, "2×3×3×3×3"))).toBe("곱하면 162예요. 15가 되어야 해요.");
+    expect(factorHint(30, checkFactorization(30, "6×5"))).toBe("6은 소수가 아니에요. 더 나눠 볼까요?");
+    expect(factorHint(36, checkFactorization(36, "4×9"))).toBe("4는 소수가 아니에요. 더 나눠 볼까요?");
+  });
+
+  it("엄청 큰 수나 지수도 안전하게 거부", () => {
+    // 곱이 너무 커지면 계산을 멈춰요.
+    expect(checkFactorization(12, "19^12×19^12×19^12")).toEqual({ ok: false, reason: "product", product: null });
+    // 소수가 40개를 넘으면 형식 오류
+    expect(checkFactorization(12, "2^30×2^30")).toEqual({ ok: false, reason: "format" });
+    expect(parseFactorInput("2^99")).toBeNull();
+    expect(parseFactorInput("12345678")).toBeNull();
+    expect(parseFactorInput("<script>")).toBeNull();
+  });
+
+  it("숫자 뒤 조사 (받침 있는 수: 0·1·3·6·7·8)", () => {
+    expect([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 100].map(hasFinalConsonant)).toEqual([
+      true, true, false, true, false, false, true, true, true, false, true,
+    ]);
+  });
+
+  it("정답을 지수로 보기 좋게 보여 줘요", () => {
+    expect(formatFactorization([2, 2, 2, 3, 3, 5])).toBe("2³ × 3² × 5");
+    expect(formatFactorization([7])).toBe("7");
+  });
+
+  it("키패드: 잘못된 순서의 기호는 막아요", () => {
+    let value = "";
+    for (const key of ["×", "^", "0", "0", "2", "^", "^", "3", "×", "×", "5"]) value = appendFactorKey(value, key);
+    expect(value).toBe("2^3×5");
+    expect(appendFactorKey("2^3", "^")).toBe("2^3");
+    expect(appendFactorKey("2×", "×")).toBe("2×");
+  });
+});
+
+describe("수식 피라미드: 문제", () => {
+  it("칸 번호와 줄 수", () => {
+    expect([3, 4, 5].map(cellCount)).toEqual([6, 10, 15]);
+    expect(cellIndex(2, 1)).toBe(4);
+    expect(rowsFromCellCount(10)).toBe(4);
+    expect(rowsFromCellCount(7)).toBeNull();
+  });
+
+  it("맨 아래 줄로 피라미드를 채워요 (위 칸 = 아래 두 칸의 합)", () => {
+    expect(buildSolution([4, 5, 7])).toEqual([21, 9, 12, 4, 5, 7]);
+  });
+
+  it("모든 라운드 문제는 차례로 풀 수 있고, 답이 하나뿐이에요", () => {
+    for (let round = 1; round <= 5; round += 1) {
+      for (let i = 0; i < 300; i += 1) {
+        const q = makePyramidRound(round);
+        expect(q.cells).toHaveLength(cellCount(q.rows));
+        expect(q.cells.filter((value) => value !== null)).toHaveLength(q.rows);
+        expect(solveStepByStep(q.rows, q.cells)).toEqual(q.solution);
+        expect(q.solution.every((value) => Number.isInteger(value) && value >= 1 && value <= 99999)).toBe(true);
+        expect(blankIndices(q.cells).length).toBe(cellCount(q.rows) - q.rows);
+        // 위 칸 = 아래 두 칸의 합
+        for (let row = 0; row < q.rows - 1; row += 1) {
+          for (let col = 0; col <= row; col += 1) {
+            expect(q.solution[cellIndex(row, col)]).toBe(
+              q.solution[cellIndex(row + 1, col)] + q.solution[cellIndex(row + 1, col + 1)],
+            );
+          }
+        }
       }
     }
+  });
+
+  it("라운드가 오를수록 피라미드가 커져요", () => {
+    expect([1, 2, 3, 4, 5].map((round) => makePyramidRound(round).rows)).toEqual([3, 3, 4, 4, 5]);
+  });
+
+  it("막히는 문제는 풀 수 없다고 알려 줘요", () => {
+    // 꼭대기와 그 아래 한 칸만으로는 맨 아래를 정할 수 없어요.
+    expect(solveStepByStep(3, [21, 9, null, null, null, null])).toBeNull();
   });
 });
 

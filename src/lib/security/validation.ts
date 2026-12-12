@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 
-import { GAME_IDS, isValidScore } from "@/lib/games";
+import { isValidScore, SUBMITTABLE_GAME_IDS } from "@/lib/games";
 import { LIMITS, POST_CATEGORIES } from "@/lib/limits";
 
 /**
@@ -78,7 +78,8 @@ export const postInputSchema = z
 
 export const scoreInputSchema = z
   .object({
-    game: z.enum(GAME_IDS, { error: "알 수 없는 게임이에요." }),
+    // 온라인 대결(수식 피라미드) 점수는 서버가 직접 저장하므로 여기서는 받지 않아요.
+    game: z.enum(SUBMITTABLE_GAME_IDS, { error: "알 수 없는 게임이에요." }),
     nickname: nicknameField,
     score: z.number({ error: "점수가 올바르지 않아요." }).int("점수가 올바르지 않아요."),
     website: honeypotField,
@@ -94,8 +95,56 @@ export const scoreInputSchema = z
     }
   });
 
+/** 수식 피라미드 방 코드: 숫자 6자리 (띄어쓰기는 지워요) */
+const roomCodeField = z
+  .string({ error: "방 코드를 입력해 주세요." })
+  .max(20, "방 코드는 숫자 6자리예요.")
+  .transform((value) => value.replace(/\s/g, ""))
+  .pipe(z.string().regex(/^\d{6}$/, "방 코드는 숫자 6자리예요."));
+
+/** 참가자 비밀 토큰 (서버가 만든 32바이트 무작위 값) */
+const playerTokenField = z
+  .string({ error: "다시 방에 들어와 주세요." })
+  .regex(/^[A-Za-z0-9_-]{43}$/, "다시 방에 들어와 주세요.");
+
+const MAX_PYRAMID_BLANKS = 15;
+
+export const pyramidInputSchema = z.discriminatedUnion(
+  "action",
+  [
+    z.object({ action: z.literal("create"), nickname: nicknameField, website: honeypotField }).strict(),
+    z
+      .object({ action: z.literal("join"), code: roomCodeField, nickname: nicknameField, website: honeypotField })
+      .strict(),
+    z.object({ action: z.literal("state"), code: roomCodeField, token: playerTokenField }).strict(),
+    z.object({ action: z.literal("start"), code: roomCodeField, token: playerTokenField }).strict(),
+    z
+      .object({
+        action: z.literal("answer"),
+        code: roomCodeField,
+        token: playerTokenField,
+        round: z.number({ error: "라운드가 올바르지 않아요." }).int().min(1).max(10),
+        answers: z
+          .array(
+            z
+              .number({ error: "빈칸에는 숫자만 쓸 수 있어요." })
+              .int("빈칸에는 자연수만 쓸 수 있어요.")
+              .min(0, "빈칸에는 자연수만 쓸 수 있어요.")
+              .max(99999, "숫자가 너무 커요."),
+            { error: "빈칸을 모두 채워 주세요." },
+          )
+          .min(1, "빈칸을 모두 채워 주세요.")
+          .max(MAX_PYRAMID_BLANKS, "빈칸을 모두 채워 주세요."),
+      })
+      .strict(),
+    z.object({ action: z.literal("leave"), code: roomCodeField, token: playerTokenField }).strict(),
+  ],
+  { error: "요청 형식이 올바르지 않아요. 페이지를 새로고침해 주세요." },
+);
+
 export type PostInput = z.infer<typeof postInputSchema>;
 export type ScoreInput = z.infer<typeof scoreInputSchema>;
+export type PyramidInput = z.infer<typeof pyramidInputSchema>;
 
 /**
  * 검사 실패 시 학생에게 보여 줄 첫 번째 안내 문구.
