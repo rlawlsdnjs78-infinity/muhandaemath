@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #1e1b4b;
+  --color-paper: #fffdf6;
+  --font-sans:
+    "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui,
+    -apple-system, "Segoe UI", sans-serif;
+  --shadow-pop: 4px 4px 0 0 #1e1b4b;
+  --shadow-pop-sm: 2px 2px 0 0 #1e1b4b;
+  --shadow-pop-lg: 6px 6px 0 0 #1e1b4b;
+
+  --animate-float: float 7s ease-in-out infinite;
+  --animate-wiggle: wiggle 0.4s ease-in-out;
+  --animate-pop: pop 0.35s ease-out;
+
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0) rotate(0deg);
+    }
+    50% {
+      transform: translateY(-10px) rotate(6deg);
+    }
+  }
+  @keyframes wiggle {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    25% {
+      transform: translateX(-6px);
+    }
+    75% {
+      transform: translateX(6px);
+    }
+  }
+  @keyframes pop {
+    0% {
+      transform: scale(0.85);
+      opacity: 0;
+    }
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 7rem;
+  }
+
+  body {
+    color: var(--color-ink);
+    background-color: var(--color-paper);
+    /* 모눈종이 배경 */
+    background-image:
+      linear-gradient(rgb(124 58 237 / 0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(124 58 237 / 0.07) 1px, transparent 1px);
+    background-size: 24px 24px;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  :focus-visible {
+    outline: 3px solid #f59e0b;
+    outline-offset: 2px;
+  }
+
+  summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-3xl border-2 border-ink bg-white shadow-pop;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl border-2 border-ink px-5 py-2.5 font-bold shadow-pop-sm transition select-none;
+    @apply hover:-translate-y-0.5 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none;
+    @apply disabled:pointer-events-none disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply bg-violet-500 text-white hover:bg-violet-600;
+  }
+  .btn-yellow {
+    @apply bg-amber-300 text-ink hover:bg-amber-400;
+  }
+  .btn-white {
+    @apply bg-white text-ink hover:bg-violet-50;
+  }
+
+  .input {
+    @apply w-full rounded-2xl border-2 border-ink bg-white px-4 py-2.5 text-base outline-none placeholder:text-slate-400 focus:border-violet-500 focus:ring-4 focus:ring-violet-200;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-bold;
+  }
+
+  .section-title {
+    @apply flex items-center gap-2 text-xl font-black sm:text-2xl;
+  }
+}
+
+/* 로고의 ∞ 위를 달리는 반짝이 */
+.infinity-run {
+  stroke-dasharray: 14 86;
+  animation: infinity-run 3.2s linear infinite;
+}
+@keyframes infinity-run {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+/* 수식이 너무 길면 가로 스크롤 */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

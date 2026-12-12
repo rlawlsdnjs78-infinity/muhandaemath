@@ -1,0 +1,88 @@
+# 🔒 무한대수학반 보안 점검표
+
+점검일: 2026-12-12 · `npm audit` 결과: **취약점 0건** (전체 / 배포용 패키지 모두)
+
+점검 방법
+- **단위 테스트**: `npm run test` (80개, 비속어·링크·개인정보·입력값·점수 범위·IP 해시·수식 분리)
+- **DB 검증**: 로컬 PostgreSQL 16에 Supabase와 같은 역할(anon/authenticated/service_role)과
+  "모두 허용" 기본 권한을 만든 뒤 `schema.sql`을 적용하고, 역할을 바꿔 가며 직접 쓰기·읽기 시도
+- **통합 테스트**: 프로덕션 빌드(`next build && next start`)에 실제 Postgres를 연결해 curl과 Playwright(Chromium)로 확인
+
+## 보안 1 · 데이터 쓰기는 반드시 서버를 거치게
+
+| 항목 | 적용 위치 | 결과 |
+| --- | --- | --- |
+| 글·점수 저장은 Route Handler 경유 | `src/app/api/posts`, `src/app/api/scores` | ✅ 브라우저→Supabase 요청은 명예의 전당 읽기(GET) 1종뿐, 쓰기(POST)는 모두 Next 서버에서 발생 |
+| 브라우저 연결은 읽기 전용 | `src/lib/supabase/public-client.ts` (`selectFrom`만 노출) | ✅ publishable 키 + RLS. 클라이언트 객체 자체는 내보내지 않음 |
+| 환경변수 이름 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` | ✅ |
+| 비밀 키는 서버 전용 파일에서만 | `admin-client.ts`, `ip-hash.ts` (`import "server-only"`) | ✅ 빌드 결과물 전체에서 비밀 키 문자열 0건, 브라우저 번들에 변수 이름도 0건 |
+| 비밀 키에 `NEXT_PUBLIC_` 금지 | `next.config.ts`의 검사 | ✅ `NEXT_PUBLIC_…`에 `sb_secret_`·service_role 키·SECRET 이름이 있으면 빌드 중단 (실제 확인) |
+| 모든 테이블 RLS ON, 방문자는 읽기만 | `supabase/schema.sql` | ✅ anon/authenticated의 insert·update·delete 전부 `permission denied` |
+| 숨김 글은 방문자에게 안 보임 | RLS `using (is_hidden = false)` (공지·점수·글) | ✅ 숨긴 공지·글·점수가 화면과 API 모두에서 안 보임 |
+| (추가) write_logs는 방문자가 읽지도 못함 | 정책 없음 + 권한 회수 | ✅ |
+| (추가) 도배 방지 함수는 서버만 실행 | `claim_write_slot` 실행 권한을 service_role에만 | ✅ anon 실행 시 `permission denied` |
+
+## 보안 2 · 입력값 검사 (서버)
+
+| 항목 | 적용 위치 | 결과 |
+| --- | --- | --- |
+| 닉네임 1~12자, 제목 1~100자, 내용 1~1000자 | `validation.ts` (zod) + DB check 제약 | ✅ 경계값 테스트 통과 (12/13자, 100/101자, 1000/1001자) |
+| 앞뒤 공백 제거 | zod `transform` | ✅ 보이지 않는 문자·글자 방향 조작 문자도 제거 |
+| 분류는 문제/질문/아이디어만 | `z.enum` + DB check | ✅ '공지' 등 거부 |
+| 게임 종류는 3개만 | `z.enum(GAME_IDS)` + DB check | ✅ |
+| 게임별 점수 범위 | 스피드 1~100 / 숫자 맞히기 10~100(10단위) / 등식 1~200 — `games.ts` + DB check | ✅ 9999점·55점·문자열·소수 점수 거부, DB에서도 한 번 더 거부 |
+| 브라우저 검사만 믿지 않음 | 모든 검사를 서버에서 다시 수행 | ✅ curl로 직접 보낸 잘못된 요청 모두 거부 |
+| (추가) 정해진 항목 외 값 거부 | zod `.strict()` | ✅ `teacher_comment`, `is_hidden`을 끼워 보내면 거부 |
+| (추가) 같은 사이트 요청만 허용 | `request-guard.ts` (Origin, Sec-Fetch-Site) | ✅ Origin 없음·다른 사이트 → 403 |
+| (추가) JSON만, 16KB 제한 | `request-guard.ts` | ✅ text/plain·form → 415, 16KB 초과 → 413 |
+
+## 보안 3 · 장난 글과 도배 방지
+
+| 항목 | 적용 위치 | 결과 |
+| --- | --- | --- |
+| 글 1분에 1개 | `rate-limit.ts` → DB 함수 `claim_write_slot` | ✅ 같은 IP 두 번째 글 429, 다른 IP는 통과 |
+| 점수 10초에 1번 | 같음 | ✅ 10초 안 429, 10초 뒤 통과 |
+| (추가) 동시 요청에도 1번만 통과 | DB advisory lock으로 확인+기록을 한 번에 | ✅ 같은 IP 동시 5개 → 1개만 저장 |
+| IP는 해시로만 기록 | `ip-hash.ts` (HMAC-SHA256 + 서버 비밀 키), `write_logs.ip_hash` | ✅ DB에는 64자리 해시만 저장, 하루 지난 기록은 자동 삭제 |
+| 비속어 검사(닉네임·제목·내용) | `moderation.ts` + 목록 `banned-words.ts` | ✅ "시 발", "시1발", "ㅅㅂ", "sh1t", 전각 문자 등 변형도 차단 / "시발점", "보지 말고" 등 정상 문장은 통과 |
+| 목록을 별도 파일로 | `src/lib/security/banned-words.ts` | ✅ 브라우저 번들에는 포함되지 않음 |
+| 허니팟(함정 칸) | `Honeypot.tsx` (`website` 칸, 화면 밖·Tab 제외·스크린리더 숨김) | ✅ 채워져 오면 저장하지 않고 성공처럼 응답 |
+| 링크 거부 | `containsLink` (http, www, ://, 도메인 주소, 띄어 쓴 변형) | ✅ |
+| (추가) 개인정보 패턴 거부 | 전화번호·이메일·주민등록번호 | ✅ |
+
+## 보안 4 · 화면 표시
+
+| 항목 | 적용 위치 | 결과 |
+| --- | --- | --- |
+| 사용자 글은 글자 그대로 | React 텍스트 렌더링 (`MathText.tsx`) | ✅ `<script>`, `<img onerror>`, `<b>`가 글자로만 표시, 실제 요소 0개, 경고창 0회 |
+| `dangerouslySetInnerHTML` 금지 | 전체 코드 검색 | ✅ 사용 0건 (innerHTML·eval도 0건) |
+| KaTeX 안전 모드 | `trust: false`, `maxSize`, `maxExpand`, 수식 길이·개수 제한 | ✅ `\href{javascript:…}`가 링크로 만들어지지 않음 (빨간 오류 글자로만 표시) |
+| Content-Security-Policy | `src/proxy.ts` (요청마다 새 nonce, `strict-dynamic`, `object-src 'none'`, `frame-ancestors 'none'` 등) | ✅ 모든 페이지에서 CSP 위반 0건 |
+| X-Frame-Options: DENY | `next.config.ts` | ✅ |
+| X-Content-Type-Options: nosniff | `next.config.ts` | ✅ |
+| Referrer-Policy | `strict-origin-when-cross-origin` | ✅ |
+| (추가) 기타 헤더 | Permissions-Policy, HSTS, COOP, `X-Powered-By` 제거, API는 `default-src 'none'` + `no-store` | ✅ |
+
+## 보안 5 · 개인정보와 오류
+
+| 항목 | 적용 위치 | 결과 |
+| --- | --- | --- |
+| 닉네임만 받음 | 입력 폼·DB에 실명/연락처 칸 없음 | ✅ |
+| 개인정보 안내 문구 | 글쓰기 폼 `PrivacyNotice`, 점수 저장 폼, 푸터 | ✅ "실명이나 개인정보를 쓰지 마세요" 표시 확인 |
+| 오류 시 일반 문구만 | API `genericError()`, `error.tsx`, `global-error.tsx`, 읽기 실패 시 `LoadFailed` | ✅ DB를 끈 상태에서도 화면·API 모두 "잠시 후 다시 시도해 주세요."만 표시, 원인은 서버 로그에만 |
+| (추가) 검색 엔진 수집 차단 | `robots.txt` + `noindex` | ✅ 학생 글 보호 (원하면 해제 가능) |
+| (추가) 닉네임 기억은 기기 안에만 | `localStorage` | ✅ 서버로 따로 보내지 않음 |
+
+## 마무리
+
+| 항목 | 결과 |
+| --- | --- |
+| `.env.local`은 빈 값으로만 | ✅ 4개 변수 모두 빈 값 |
+| `.gitignore`가 `.env.local`을 막는지 | ✅ `git check-ignore`로 확인 (`.env*` 규칙), 빈 예시 파일 `.env.example`만 예외 |
+| `npm audit` | ✅ 0 vulnerabilities |
+
+## 알아 둘 한계
+
+- **점수는 브라우저에서 계산해요.** 범위 밖 점수는 막지만, 범위 안의 점수(예: 스피드 퀴즈 100점)를 직접 만들어 보내는 것까지 막지는 못해요. 이상한 기록은 `is_hidden`으로 숨겨 주세요.
+- **IP 기준 제한**이라 학교처럼 여러 학생이 같은 공용 IP를 쓰면, 한 학생이 글을 쓴 뒤 1분 동안은 같은 IP의 다른 학생도 기다려야 해요. 필요하면 `src/lib/limits.ts`의 `RATE_LIMIT_SECONDS`를 줄이세요.
+- **비속어 목록**은 기본 단어만 들어 있어요. 새로운 변형은 `banned-words.ts`에 계속 추가해 주세요.
