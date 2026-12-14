@@ -9,7 +9,7 @@ import { createAuthClient } from "@/lib/supabase/auth-server";
  * 구글 로그인 마무리 (GET /auth/callback?code=…&next=…)
  *
  * 1) 구글·Supabase가 돌려준 일회용 code를 로그인 쿠키로 바꿔요. (PKCE 확인 포함)
- * 2) 처음 온 학생(닉네임 없음)은 내 계정 화면으로 보내 안내 동의를 받아요. (회원가입 마무리, 닉네임은 이메일 아이디로 자동)
+ * 2) 처음 온 학생(닉네임 없음)은 내 계정 화면으로 보내 닉네임을 정하고 안내에 동의하게 해요. (회원가입 마무리)
  * 3) 이미 회원이면 원래 보던 화면(next)으로 돌려보내요. (이 사이트 안의 주소만)
  */
 export async function GET(request: NextRequest) {

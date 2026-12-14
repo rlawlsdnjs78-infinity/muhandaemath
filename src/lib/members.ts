@@ -2,7 +2,6 @@ import "server-only";
 
 import { cache } from "react";
 
-import { nicknameCandidates, nicknameFromEmail } from "@/lib/auto-nickname";
 import type { MemberView } from "@/lib/member-types";
 import { getClientHash, hashIp } from "@/lib/security/ip-hash";
 import { getAdminClient } from "@/lib/supabase/admin-client";
@@ -77,25 +76,6 @@ export async function setMemberNickname(userId: string, nickname: string): Promi
   if (error) throw new Error(`set_profile_nickname 실패: ${error.code || error.message || "unknown"}`);
   if (data === "ok" || data === "taken") return data;
   throw new Error(`set_profile_nickname: 알 수 없는 결과 ${String(data)}`);
-}
-
-/** 로그인한 계정의 이메일 (서버에서만, 비밀 키 연결로 읽어요) */
-export async function getMemberEmail(userId: string): Promise<string | null> {
-  const { data, error } = await getAdminClient().auth.admin.getUserById(userId);
-  if (error) throw new Error(`회원 이메일 확인 실패: ${error.code || error.status || "unknown"}`);
-  return data.user?.email ?? null;
-}
-
-/**
- * 회원가입: 이메일 아이디(@ 앞부분)로 닉네임을 자동으로 정해요.
- * 다른 회원이 쓰고 있으면 숫자를 붙여 가며 비어 있는 닉네임을 찾아요. 정한 닉네임을 돌려줘요.
- */
-export async function autoSignup(userId: string): Promise<string> {
-  const base = nicknameFromEmail(await getMemberEmail(userId));
-  for (const candidate of nicknameCandidates(base)) {
-    if ((await setMemberNickname(userId, candidate)) === "ok") return candidate;
-  }
-  throw new Error("자동 닉네임: 비어 있는 닉네임을 찾지 못함");
 }
 
 /** 회원 탈퇴: 구글 로그인 계정을 지우면 닉네임(profiles)도 함께 지워지고, 글·기록은 연결만 끊겨요. */

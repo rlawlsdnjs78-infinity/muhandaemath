@@ -43,26 +43,32 @@ function checkNickname(value: string): string | null {
   return trimmed;
 }
 
-/* ─────────────────────────── 처음: 회원가입 마무리 (안내 동의 → 닉네임은 이메일 아이디로 자동) ─────────────────────────── */
+/* ─────────────────────────── 처음: 회원가입 마무리 (닉네임 + 안내 동의) ─────────────────────────── */
 
-export function SignupForm({ next, suggestedNickname }: { next: string; suggestedNickname: string }) {
+export function SignupForm({ next }: { next: string }) {
+  const [nickname, setNickname] = useState("");
   const [agree, setAgree] = useState(false);
   const [status, setStatus] = useState<Status>(IDLE);
   const [cancelling, setCancelling] = useState(false);
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const name = checkNickname(nickname);
+    if (!name) {
+      setStatus({ kind: "error", message: `닉네임은 ${LIMITS.nickname.min}~${LIMITS.nickname.max}자로 써 주세요.` });
+      return;
+    }
     if (!agree) {
       setStatus({ kind: "error", message: "선생님의 설명을 들었다면 체크해 주세요." });
       return;
     }
     setStatus({ kind: "busy", message: "" });
-    const result = await postJson("/api/account", { action: "signup", agree: true });
+    const result = await postJson("/api/account", { action: "signup", nickname: name, agree: true });
     if (!result.ok) {
       setStatus({ kind: "error", message: result.message });
       return;
     }
-    if (result.nickname) saveNickname(result.nickname);
+    saveNickname(name);
     setStatus({ kind: "done", message: result.message });
     // 머리글의 로그인 표시까지 바뀌도록 페이지를 새로 불러와요.
     reloadAt(next);
@@ -84,7 +90,7 @@ export function SignupForm({ next, suggestedNickname }: { next: string; suggeste
     <form onSubmit={submit} className="card space-y-5 p-5 sm:p-6" noValidate>
       <div>
         <h2 className="text-xl font-black">✏️ 회원가입 마무리</h2>
-        <p className="mt-1 text-sm text-slate-600">구글 로그인을 했어요! 아래 안내를 확인하고 체크하면 회원가입이 끝나요.</p>
+        <p className="mt-1 text-sm text-slate-600">구글 로그인을 했어요! 사이트에서 쓸 닉네임을 정하고 안내에 체크하면 회원가입이 끝나요.</p>
       </div>
 
       <section aria-labelledby="signup-notice-title" className="space-y-2 rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-950">
@@ -94,11 +100,11 @@ export function SignupForm({ next, suggestedNickname }: { next: string; suggeste
         <ul className="list-disc space-y-1.5 pl-5">
           <li>
             <strong>저장되는 정보</strong>: 로그인 확인을 위해 구글 계정 정보(이메일 주소, 구글 이름·프로필 사진 주소)가
-            로그인 서비스(Supabase)에 저장되고, 닉네임이 저장돼요.
+            로그인 서비스(Supabase)에 저장되고, 내가 정한 닉네임이 저장돼요.
           </li>
           <li>
-            <strong>보이는 정보</strong>: 사이트에는 닉네임만 보여요. 구글 이름·사진은 다른 사람에게 보이지 않아요.
-            처음 닉네임은 <strong>구글 이메일 아이디(@ 앞부분)</strong>라서, 다른 사람이 알면 안 된다면 가입한 뒤 내 계정에서 바꿔 주세요.
+            <strong>보이는 정보</strong>: 사이트에는 닉네임만 보여요. 구글 이름·사진·이메일은 다른 학생에게 보이지 않아요.
+            선생님은 누가 어떤 닉네임을 쓰는지 알 수 있도록 회원의 닉네임과 구글 이메일을 볼 수 있어요.
           </li>
           <li>
             <strong>쓰는 곳</strong>: 로그인 확인, 내 글과 게임 기록을 내 닉네임으로 남기기.
@@ -113,12 +119,21 @@ export function SignupForm({ next, suggestedNickname }: { next: string; suggeste
         </ul>
       </section>
 
-      <div className="rounded-2xl border-2 border-slate-300 bg-white px-4 py-3">
-        <p className="text-sm font-bold text-slate-600">내 닉네임 (자동으로 정해져요)</p>
-        <p className="mt-0.5 break-all text-xl font-black text-violet-700">{suggestedNickname}</p>
-        <p className="mt-1 text-xs text-slate-500">
-          다른 회원이 이미 쓰고 있으면 뒤에 숫자가 붙어요. 가입한 뒤 내 계정에서 바꿀 수 있어요.
-        </p>
+      <div>
+        <label htmlFor="signup-nickname" className="mb-1 block text-sm font-bold">
+          닉네임 <span className="font-normal text-slate-500">(1~{LIMITS.nickname.max}자, 실명 말고)</span>
+        </label>
+        <input
+          id="signup-nickname"
+          className="input"
+          value={nickname}
+          onChange={(event) => setNickname(event.target.value)}
+          maxLength={LIMITS.nickname.max}
+          placeholder="예) 피타고라스123"
+          autoComplete="off"
+          required
+        />
+        <p className="mt-1 text-xs text-slate-500">회원 닉네임은 다른 사람이 쓸 수 없어요. 나중에 바꿀 수도 있어요.</p>
       </div>
 
       <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border-2 border-slate-300 bg-white px-3.5 py-3 text-sm font-bold has-[:checked]:border-ink has-[:checked]:bg-violet-50">
@@ -135,7 +150,7 @@ export function SignupForm({ next, suggestedNickname }: { next: string; suggeste
 
       <div className="flex flex-col gap-3 sm:flex-row-reverse sm:items-center sm:justify-between">
         <button type="submit" className="btn btn-primary py-3" disabled={busy || status.kind === "done"}>
-          {busy ? "가입하는 중…" : "🎉 동의하고 시작하기"}
+          {busy ? "저장 중…" : "🎉 가입 마치기"}
         </button>
         {cancelling ? (
           <div className="flex flex-wrap items-center gap-2 text-sm">
