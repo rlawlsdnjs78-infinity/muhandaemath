@@ -17,8 +17,8 @@ type NavItem = (typeof NAV_ITEMS)[number];
 
 /** 미니게임 펼침 메뉴: (솔로) 1인용 게임 / (멀티) 각자 접속해서 함께하는 온라인 게임 */
 const MODE_TEXT = {
-  single: { tag: "(솔로)", tagClass: "text-amber-600", hint: "혼자 기록에 도전하는 1인용 게임" },
-  multi: { tag: "(멀티)", tagClass: "text-sky-600", hint: "여러 명이 각자 접속해서 겨루는 온라인 게임" },
+  single: { tag: "(솔로)", tagClass: "text-amber-600" },
+  multi: { tag: "(멀티)", tagClass: "text-sky-600" },
 } as const;
 
 function linkClass(active: boolean): string {
@@ -118,7 +118,7 @@ function GamesNavItem({ item, active }: { item: NavItem; active: boolean }) {
         // pt-2: 메뉴와 버튼 사이 틈에서도 마우스가 '메뉴 안'에 있도록 해요.
         <div
           id={menuId}
-          className="absolute inset-x-0 top-full z-50 pt-2 sm:inset-x-auto sm:left-1/2 sm:w-[22rem] sm:-translate-x-1/2"
+          className="absolute inset-x-0 top-full z-50 pt-2 sm:inset-x-auto sm:left-1/2 sm:w-max sm:-translate-x-1/2"
         >
           <ul aria-label="미니게임 목록" className="animate-pop rounded-2xl border-2 border-ink bg-white p-1.5 shadow-pop">
             {GAME_IDS.map((game) => {
@@ -131,14 +131,11 @@ function GamesNavItem({ item, active }: { item: NavItem; active: boolean }) {
                     onClick={close}
                     className="flex items-center gap-3 rounded-xl px-3 py-2 text-left outline-none hover:bg-violet-50 focus-visible:bg-violet-100 focus-visible:ring-2 focus-visible:ring-violet-400"
                   >
-                    <span aria-hidden="true" className="text-2xl leading-none">
+                    <span aria-hidden="true" className="text-xl leading-none">
                       {info.emoji}
                     </span>
-                    <span className="min-w-0">
-                      <span className="block font-black">
-                        <span className={mode.tagClass}>{mode.tag}</span> {info.title}
-                      </span>
-                      <span className="block text-xs font-semibold text-slate-500 [word-break:keep-all]">{mode.hint}</span>
+                    <span className="whitespace-nowrap font-black">
+                      <span className={mode.tagClass}>{mode.tag}</span> {info.title}
                     </span>
                   </Link>
                 </li>
