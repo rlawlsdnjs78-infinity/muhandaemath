@@ -26,6 +26,7 @@ export const CATEGORY_STYLE: Record<PostCategory, { emoji: string; badge: string
 export const RATE_LIMIT_SECONDS = {
   post: 60,
   score: 10,
+  profile: 10, // 회원 닉네임 정하기·바꾸기
 } as const;
 
 /**

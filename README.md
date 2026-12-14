@@ -4,10 +4,11 @@
 
 | 메뉴 | 내용 |
 | --- | --- |
-| 🏠 홈 | 소개, 최근 공지 3개, 명예의 전당 TOP 5, 요리조리 최신 글 3개 |
+| 🏠 홈 | 최근 공지 3개, 명예의 전당 TOP 5, 요리조리 최신 글 3개 |
 | 🎮 미니게임 | ⚡ 스피드 소인수분해(혼자 하기) · 🔺 수식 피라미드(각자 휴대폰으로 온라인 대결) + 게임별 명예의 전당(TOP 10) |
 | 📢 공지사항 | 중요 공지 맨 위 고정, 최신순, 제목을 누르면 펼쳐짐 |
 | 🔍 요리조리 | 문제/질문/아이디어 탐구 게시판, 분류별 보기, 선생님 코멘트, LaTeX 수식(`$x^2+1$`) |
+| 🔑 로그인 | 구글 계정으로 로그인 → 처음이면 닉네임을 정해 회원가입. 회원 닉네임은 다른 사람이 못 쓰고, 글·게임 기록이 계정에 연결돼요. 로그인하지 않아도 지금처럼 닉네임만으로 이용할 수 있어요. |
 
 보안 설계와 점검 결과는 [SECURITY.md](./SECURITY.md)에 정리해 두었어요.
 
@@ -18,8 +19,8 @@
 ### ① Supabase 프로젝트 만들기
 1. [supabase.com](https://supabase.com)에서 새 프로젝트를 만들어요.
 2. 왼쪽 메뉴 **SQL Editor** → `supabase/schema.sql` 내용을 전부 붙여넣고 **Run**.
-   - 테이블 7개(notices, game_scores, yorijori_posts, write_logs, pyramid_rooms, pyramid_players, pyramid_solves),
-     RLS 정책, 도배 방지 함수, 온라인 대결 함수, 환영 공지 1개가 만들어져요.
+   - 테이블 8개(notices, game_scores, yorijori_posts, write_logs, pyramid_rooms, pyramid_players, pyramid_solves, profiles),
+     RLS 정책, 도배 방지 함수, 온라인 대결 함수, 회원 닉네임 함수, 환영 공지 1개가 만들어져요.
    - 여러 번 실행해도 공지·글·점수는 지워지지 않아요.
    - **사이트를 업데이트했을 때도 이 파일을 처음부터 끝까지 다시 실행해 주세요.**
      (예: 미니게임이 바뀌면, 없어진 옛 게임 — 스피드 퀴즈·숫자 맞히기·등식 완성 — 의 명예의 전당 기록은 지워져요.)
@@ -44,9 +45,31 @@ npm run check:supabase
 ```
 
 (Windows PowerShell에서는 `npm.cmd run check:supabase`) — 값 형식, 공개 키 읽기, 방문자 읽기 차단(RLS),
-비밀 키 연결, 최신 `schema.sql` 적용 여부를 차례로 확인해요.
+비밀 키 연결, 최신 `schema.sql` 적용 여부, 구글 로그인 설정을 차례로 확인해요.
 
-### ③ 실행하기
+### ③ 구글 로그인 켜기 (회원가입)
+
+학생 로그인은 Supabase의 구글 로그인을 써요. 처음 한 번만 설정하면 돼요. (안 켜도 로그인 말고는 모두 동작해요)
+
+1. **Supabase → Authentication → Sign In / Providers → Google**을 열어 아래쪽의 **Callback URL**
+   (`https://프로젝트.supabase.co/auth/v1/callback` 모양)을 복사해 둬요.
+2. **[Google Cloud Console](https://console.cloud.google.com)** 에서 프로젝트를 만들고 **Google 인증 플랫폼(OAuth 동의 화면)** 을 설정해요.
+   - 앱 이름(예: 무한대수학반), 지원 이메일을 넣고, 대상은 **외부(External)** 로 골라요.
+   - **클라이언트 만들기 → 웹 애플리케이션** → **승인된 리디렉션 URI**에 1번에서 복사한 Callback URL을 넣어요.
+   - 만들어진 **Client ID**와 **Client Secret**을 복사해요.
+   - 학생 누구나 로그인하려면 앱을 **게시(프로덕션)** 상태로 바꿔요. (테스트 상태면 등록한 테스트 사용자만 로그인돼요)
+3. 다시 Supabase의 **Google** 설정에서 **Enable**을 켜고 Client ID·Client Secret을 붙여넣고 저장해요.
+   (Client Secret은 Supabase에만 넣어요. `.env.local`에는 넣지 않아요)
+4. **Supabase → Authentication → URL Configuration**
+   - **Site URL**: 배포한 주소 (예: `https://내사이트.vercel.app`)
+   - **Redirect URLs**에 추가: `http://localhost:3000/**`, `https://내사이트.vercel.app/**`
+5. 내 컴퓨터의 터미널(PowerShell)에서 프로젝트 폴더로 이동한 뒤 `npm run check:supabase`를 입력해요.
+   (Windows PowerShell에서는 `npm.cmd run check:supabase`) → "구글 로그인이 켜져 있어요"가 나오면 끝이에요.
+
+> 이 사이트는 구글 로그인만 써요. 원하면 같은 화면의 **Email** 로그인은 꺼 두어도 돼요.
+> 회원가입 화면에 수집 항목·보관 기간·만 14세 미만 보호자 동의 안내가 나와요. 학교 개인정보 처리 규정이 있다면 함께 확인해 주세요.
+
+### ④ 실행하기
 
 ```bash
 npm install
@@ -58,10 +81,11 @@ npm run dev
 
 브라우저에서 http://localhost:3000 을 열어요.
 
-### ④ 배포하기 (예: Vercel)
+### ⑤ 배포하기 (예: Vercel)
 1. GitHub에 올린 뒤 Vercel에서 저장소를 가져와요.
 2. **Settings → Environment Variables**에 위 4개 변수를 똑같이 넣어요.
-3. 배포가 끝나면 HTTPS 주소로 접속해 확인해요.
+3. 배포 주소를 Supabase **URL Configuration**의 Site URL·Redirect URLs에 넣었는지 확인해요. (③-4)
+4. 배포가 끝나면 HTTPS 주소로 접속해 확인해요.
 
 > 도배 방지는 방문자 IP를 해시해서 사용해요. Vercel처럼 `X-Forwarded-For` 헤더를 플랫폼이 직접 넣어 주는 곳에 배포해야 정확해요.
 
@@ -77,6 +101,9 @@ npm run dev
 | 선생님 코멘트 달기 | `yorijori_posts`의 `teacher_comment`에 내용 입력 (작성 시각은 자동 기록) |
 | 글 숨기기 | `yorijori_posts`의 `is_hidden`을 `true`로 |
 | 명예의 전당 기록 숨기기 | `game_scores`의 `is_hidden`을 `true`로 |
+| 회원 보기 | `profiles`(닉네임), **Authentication → Users**(구글 계정) |
+| 회원 지우기 | **Authentication → Users** → 해당 회원 **Delete user** (닉네임은 함께 지워지고, 글·기록은 남아요) |
+| 회원 닉네임 바꾸기 | SQL Editor에서 `select public.set_profile_nickname('회원 id', '새닉네임');` (글·기록 닉네임도 함께 바뀌어요) |
 
 - 공지와 코멘트에도 `$x^2$` 같은 수식을 쓸 수 있어요.
 - 숨긴 글은 지워지지 않고 방문자에게만 안 보여요. 다시 `false`로 바꾸면 보여요.
@@ -128,11 +155,16 @@ npm run check:supabase   # .env.local 값과 Supabase 연결 점검 (값은 출�
 ```
 supabase/schema.sql            데이터베이스(테이블·RLS·도배 방지 함수)
 scripts/check-supabase.mjs     Supabase 연결 점검 (npm run check:supabase)
-src/proxy.ts                   요청마다 nonce를 넣은 Content-Security-Policy
+src/proxy.ts                   요청마다 로그인 쿠키 새로 고치기 + nonce를 넣은 Content-Security-Policy
 next.config.ts                 보안 헤더, 비밀 키 노출 방지 검사
 src/app/api/posts/route.ts     글 저장 (서버에서만)
 src/app/api/scores/route.ts    점수 저장 (서버에서만, 스피드 소인수분해)
 src/app/api/pyramid/route.ts   수식 피라미드 방 만들기·들어가기·상태·제출 (서버에서만)
+src/app/api/account/route.ts   닉네임 정하기·바꾸기, 로그아웃, 회원 탈퇴 (서버에서만)
+src/app/auth/login, callback   구글 로그인 시작·마무리 (PKCE)
+src/app/login, account         로그인 화면, 회원가입 마무리·내 계정 화면
+src/lib/members.ts             회원 확인, 회원 닉네임 지키기, 회원별 도배 방지 (server-only)
+src/lib/auth-paths.ts          로그인 뒤 돌아갈 주소 검사 (다른 사이트로 못 보내게)
 src/lib/games.ts               게임 목록, 점수 범위, 피라미드 라운드 설정
 src/lib/games/prime-factor.ts  소인수분해 문제·답 확인·힌트
 src/lib/pyramid/               피라미드 문제 만들기, 서버 전용 처리(server.ts), 브라우저 요청(client.ts)
@@ -140,6 +172,8 @@ src/components/games/          게임 화면
 src/lib/supabase/
   public-client.ts             읽기 전용 연결 (publishable 키, select만 노출)
   admin-client.ts              쓰기 연결 (secret 키, server-only)
+  auth-server.ts               로그인 확인 연결 (publishable 키 + httpOnly 로그인 쿠키, server-only)
+  proxy-session.ts             로그인 쿠키 새로 고치기 (proxy.ts에서 사용)
 src/lib/security/
   validation.ts                zod 입력값 검사
   moderation.ts                비속어·링크·개인정보 검사

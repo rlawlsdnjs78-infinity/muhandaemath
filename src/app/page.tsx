@@ -2,7 +2,6 @@ import Link from "next/link";
 import { connection } from "next/server";
 
 import { Leaderboard } from "@/components/games/Leaderboard";
-import { InfinityLogo } from "@/components/InfinityLogo";
 import { MathExcerpt } from "@/components/MathText";
 import { EmptyState, LoadFailed } from "@/components/StatusMessages";
 import { getAllLeaderboards } from "@/lib/data/leaderboard";
@@ -10,14 +9,6 @@ import { getNotices, getPosts } from "@/lib/data/queries";
 import { formatDate, formatShortDate } from "@/lib/format";
 import { GAME_IDS, GAMES } from "@/lib/games";
 import { CATEGORY_STYLE } from "@/lib/limits";
-
-const FLOATING_SYMBOLS = [
-  { symbol: "π", className: "left-[6%] top-[14%] text-pink-400" },
-  { symbol: "∑", className: "right-[8%] top-[10%] text-sky-400 [animation-delay:-2s]" },
-  { symbol: "√", className: "left-[12%] bottom-[12%] text-amber-400 [animation-delay:-4s]" },
-  { symbol: "÷", className: "right-[14%] bottom-[16%] text-emerald-400 [animation-delay:-1s]" },
-  { symbol: "x²", className: "right-[38%] top-[6%] text-violet-300 [animation-delay:-3s]" },
-];
 
 function SectionHeader({ emoji, title, href, linkLabel }: { emoji: string; title: string; href: string; linkLabel: string }) {
   return (
@@ -43,42 +34,8 @@ export default async function HomePage() {
 
   return (
     <div className="space-y-10 sm:space-y-12">
-      {/* 소개 */}
-      <section className="relative overflow-hidden rounded-[2rem] border-2 border-ink bg-gradient-to-br from-violet-200 via-pink-100 to-amber-100 px-5 py-10 shadow-pop-lg sm:px-10 sm:py-14">
-        {FLOATING_SYMBOLS.map((item) => (
-          <span
-            key={item.symbol}
-            aria-hidden="true"
-            className={`pointer-events-none absolute animate-float select-none font-black opacity-70 text-3xl sm:text-5xl ${item.className}`}
-          >
-            {item.symbol}
-          </span>
-        ))}
-        <div className="relative mx-auto max-w-2xl text-center">
-          <InfinityLogo className="mx-auto h-20 w-40 drop-shadow sm:h-24 sm:w-48" gradientId="logo-hero" />
-          <h1 className="mt-4 text-3xl font-black leading-tight sm:text-5xl">
-            무한대수학반에
-            <br className="sm:hidden" /> 오신 걸 환영해요!
-          </h1>
-          <p className="mt-4 text-base leading-relaxed text-slate-700 sm:text-lg">
-            <strong>∞ 무한대</strong>처럼 끝없이 궁금해하고, 끝없이 도전하는 수학 교실이에요.
-            <br className="hidden sm:block" /> 미니게임으로 계산 감각을 깨우고, 요리조리 게시판에서 문제와 아이디어를 함께 나눠요.
-          </p>
-          <ul className="mt-5 flex flex-wrap justify-center gap-2 text-sm font-bold">
-            <li className="rounded-full border-2 border-ink bg-white px-3 py-1">⚡ 계산력 쑥쑥</li>
-            <li className="rounded-full border-2 border-ink bg-white px-3 py-1">🔍 요리조리 탐구</li>
-            <li className="rounded-full border-2 border-ink bg-white px-3 py-1">🤝 함께 성장</li>
-          </ul>
-          <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
-            <Link href="/games" className="btn btn-primary px-7 py-3 text-lg">
-              🎮 미니게임 하러 가기
-            </Link>
-            <Link href="/yorijori" className="btn btn-yellow px-7 py-3 text-lg">
-              🔍 요리조리 구경하기
-            </Link>
-          </div>
-        </div>
-      </section>
+      {/* 화면에는 보이지 않지만, 화면 읽기 프로그램이 이 페이지의 제목으로 읽어요. */}
+      <h1 className="sr-only">무한대수학반 홈</h1>
 
       {/* 최근 공지 */}
       <section>

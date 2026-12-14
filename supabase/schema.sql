@@ -13,6 +13,8 @@
 --   4. 쓰기는 Next.js 서버가 비밀 키(service_role)로만 해요.
 --   5. write_logs(도배 방지 기록)와 pyramid_*(온라인 대결 방) 테이블은
 --      방문자가 읽을 수도 없어요. (플레이어 비밀 토큰의 해시값이 들어 있어요)
+--   6. profiles(회원 닉네임)도 방문자가 읽을 수 없어요. 글·점수의 user_id(누가 썼는지)
+--      칸은 방문자에게 보여 주지 않아요. (로그인은 Supabase Auth의 구글 로그인을 써요)
 -- ════════════════════════════════════════════════════════════════════
 
 
@@ -100,6 +102,23 @@ create table if not exists public.pyramid_players (
   left_at         timestamptz
 );
 
+-- 회원 (구글로 로그인한 뒤 닉네임을 정하면 만들어져요)
+--   구글 계정 정보(이메일 등)는 Supabase Auth(auth.users)에만 있고, 여기에는 닉네임만 저장해요.
+--   회원 닉네임은 겹치지 않아요. (대소문자 구분 없이)
+create table if not exists public.profiles (
+  id            uuid        primary key references auth.users (id) on delete cascade,
+  nickname      text        not null check (char_length(nickname) between 1 and 12),
+  nickname_key  text        generated always as (lower(nickname)) stored,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+
+-- 글·점수·대결 참가자를 회원 계정과 연결 (로그인하지 않고 쓴 것은 비어 있어요)
+--   회원이 탈퇴하면 연결만 끊기고(null) 글과 기록은 남아요.
+alter table public.yorijori_posts  add column if not exists user_id uuid references auth.users (id) on delete set null;
+alter table public.game_scores     add column if not exists user_id uuid references auth.users (id) on delete set null;
+alter table public.pyramid_players add column if not exists user_id uuid references auth.users (id) on delete set null;
+
 -- 수식 피라미드 온라인 대결: 라운드별로 맞힌 기록 (순위·점수)
 create table if not exists public.pyramid_solves (
   room_id    bigint      not null references public.pyramid_rooms (id) on delete cascade,
@@ -135,7 +154,7 @@ alter table public.game_scores
 
 alter table public.write_logs drop constraint if exists write_logs_action_check;
 alter table public.write_logs
-  add constraint write_logs_action_check check (action in ('post', 'score', 'room', 'join'));
+  add constraint write_logs_action_check check (action in ('post', 'score', 'room', 'join', 'profile'));
 
 
 -- ────────────────────────────────────────────────────────────────────
@@ -160,6 +179,14 @@ create index if not exists pyramid_rooms_created_idx
   on public.pyramid_rooms (created_at);
 create unique index if not exists pyramid_players_nickname_idx
   on public.pyramid_players (room_id, lower(nickname));          -- 한 방 안에서는 닉네임이 겹치지 않게
+create unique index if not exists profiles_nickname_key_idx
+  on public.profiles (nickname_key);                             -- 회원 닉네임은 겹치지 않게
+create index if not exists yorijori_posts_user_idx
+  on public.yorijori_posts (user_id) where user_id is not null;
+create index if not exists game_scores_user_idx
+  on public.game_scores (user_id) where user_id is not null;
+create index if not exists pyramid_players_user_idx
+  on public.pyramid_players (user_id) where user_id is not null;
 
 
 -- ────────────────────────────────────────────────────────────────────
@@ -195,9 +222,9 @@ create trigger yorijori_posts_teacher_comment
 -- 4. 권한: 방문자는 읽기만, 쓰기는 서버(service_role)만
 -- ────────────────────────────────────────────────────────────────────
 
--- 혹시 열려 있을지 모르는 쓰기 권한을 모두 회수
+-- 혹시 열려 있을지 모르는 쓰기 권한을 모두 회수 (칸별 권한도 함께 회수돼요)
 revoke all on table public.notices, public.game_scores, public.yorijori_posts, public.write_logs,
-  public.pyramid_rooms, public.pyramid_players, public.pyramid_solves
+  public.pyramid_rooms, public.pyramid_players, public.pyramid_solves, public.profiles
   from anon, authenticated;
 
 -- 번호 생성기(시퀀스)도 방문자는 쓸 수 없게
@@ -206,14 +233,18 @@ revoke all on sequence public.notices_id_seq, public.game_scores_id_seq,
   public.pyramid_rooms_id_seq, public.pyramid_players_id_seq
   from anon, authenticated;
 
--- 방문자: 공개 테이블 '읽기'만 (write_logs, pyramid_* 는 읽기도 불가)
-grant select on table public.notices, public.game_scores, public.yorijori_posts
-  to anon, authenticated;
+-- 방문자: 공개 테이블 '읽기'만 (write_logs, pyramid_*, profiles 는 읽기도 불가)
+grant select on table public.notices to anon, authenticated;
+--   점수와 글은 user_id(누가 썼는지) 칸을 빼고 읽을 수 있어요.
+grant select (id, game, nickname, score, is_hidden, created_at)
+  on table public.game_scores to anon, authenticated;
+grant select (id, nickname, category, title, content, teacher_comment, teacher_commented_at, is_hidden, created_at)
+  on table public.yorijori_posts to anon, authenticated;
 
 -- 서버(비밀 키 = service_role)
 grant select, insert, update, delete
   on table public.notices, public.game_scores, public.yorijori_posts, public.write_logs,
-    public.pyramid_rooms, public.pyramid_players, public.pyramid_solves
+    public.pyramid_rooms, public.pyramid_players, public.pyramid_solves, public.profiles
   to service_role;
 
 
@@ -228,6 +259,7 @@ alter table public.write_logs     enable row level security;
 alter table public.pyramid_rooms   enable row level security;
 alter table public.pyramid_players enable row level security;
 alter table public.pyramid_solves  enable row level security;
+alter table public.profiles        enable row level security;
 
 -- 공지: 숨기지 않은 것만 읽기
 drop policy if exists "방문자는 숨기지 않은 공지만 읽기" on public.notices;
@@ -250,7 +282,8 @@ create policy "방문자는 숨기지 않은 글만 읽기"
   to anon, authenticated
   using (is_hidden = false);
 
--- write_logs, pyramid_*: 정책 없음 → 방문자는 읽기·쓰기 모두 불가 (service_role만 사용)
+-- write_logs, pyramid_*, profiles: 정책 없음 → 방문자는 읽기·쓰기 모두 불가 (service_role만 사용)
+--   로그인한 회원(authenticated)도 데이터베이스에 직접 쓰지 않고, 항상 Next.js 서버를 거쳐요.
 -- insert / update / delete 정책은 어떤 테이블에도 만들지 않아요 → 방문자는 쓰기 불가
 
 
@@ -274,7 +307,7 @@ begin
   if p_ip_hash is null or p_ip_hash !~ '^[0-9a-f]{64}$' then
     raise exception 'invalid ip hash';
   end if;
-  if p_action is null or p_action not in ('post', 'score') then
+  if p_action is null or p_action not in ('post', 'score', 'profile') then
     raise exception 'invalid action';
   end if;
   if p_window_seconds is null or p_window_seconds < 1 or p_window_seconds > 3600 then
@@ -469,8 +502,8 @@ begin
          set status = 'finished', finished_at = now()
        where id = r.id;
 
-      insert into public.game_scores (game, nickname, score)
-      select 'pyramid', p.nickname, p.score
+      insert into public.game_scores (game, nickname, score, user_id)
+      select 'pyramid', p.nickname, p.score, p.user_id
         from public.pyramid_players p
        where p.room_id = r.id
          and p.left_at is null
@@ -480,11 +513,17 @@ begin
 end;
 $$;
 
+-- 예전 버전(회원 연결 전)의 함수는 지워요. (이름이 같은 함수가 두 개 있으면 헷갈려요)
+drop function if exists public.pyramid_create_room(text, text, text);
+drop function if exists public.pyramid_join(text, text, text);
+
 -- 방 만들기: 코드가 이미 쓰이고 있으면 false (서버가 다른 코드로 다시 시도해요)
+--   p_user_id: 로그인한 회원이면 계정 id, 아니면 null
 create or replace function public.pyramid_create_room(
   p_code       text,
   p_nickname   text,
-  p_token_hash text
+  p_token_hash text,
+  p_user_id    uuid default null
 )
 returns boolean
 language plpgsql
@@ -514,8 +553,8 @@ begin
     return false;
   end;
 
-  insert into public.pyramid_players (room_id, nickname, token_hash)
-  values (v_room, p_nickname, p_token_hash)
+  insert into public.pyramid_players (room_id, nickname, token_hash, user_id)
+  values (v_room, p_nickname, p_token_hash, p_user_id)
   returning id into v_player;
 
   update public.pyramid_rooms set host_player_id = v_player where id = v_room;
@@ -527,7 +566,8 @@ $$;
 create or replace function public.pyramid_join(
   p_code       text,
   p_nickname   text,
-  p_token_hash text
+  p_token_hash text,
+  p_user_id    uuid default null
 )
 returns text
 language plpgsql
@@ -579,8 +619,8 @@ begin
     return 'nickname_taken';
   end if;
 
-  insert into public.pyramid_players (room_id, nickname, token_hash)
-  values (r.id, p_nickname, p_token_hash);
+  insert into public.pyramid_players (room_id, nickname, token_hash, user_id)
+  values (r.id, p_nickname, p_token_hash, p_user_id);
   return 'ok';
 end;
 $$;
@@ -891,8 +931,8 @@ $$;
 -- 방문자는 위 함수들을 실행할 수 없어요. (서버의 비밀 키로만 실행)
 revoke all on function public.pyramid_fix_host(bigint)                      from public, anon, authenticated;
 revoke all on function public.pyramid_advance(bigint)                       from public, anon, authenticated;
-revoke all on function public.pyramid_create_room(text, text, text)         from public, anon, authenticated;
-revoke all on function public.pyramid_join(text, text, text)                from public, anon, authenticated;
+revoke all on function public.pyramid_create_room(text, text, text, uuid)   from public, anon, authenticated;
+revoke all on function public.pyramid_join(text, text, text, uuid)          from public, anon, authenticated;
 revoke all on function public.pyramid_start(text, text, jsonb)              from public, anon, authenticated;
 revoke all on function public.pyramid_state(text, text)                     from public, anon, authenticated;
 revoke all on function public.pyramid_answer(text, text, integer, integer[]) from public, anon, authenticated;
@@ -900,8 +940,8 @@ revoke all on function public.pyramid_leave(text, text)                     from
 
 grant execute on function public.pyramid_fix_host(bigint)                      to service_role;
 grant execute on function public.pyramid_advance(bigint)                       to service_role;
-grant execute on function public.pyramid_create_room(text, text, text)         to service_role;
-grant execute on function public.pyramid_join(text, text, text)                to service_role;
+grant execute on function public.pyramid_create_room(text, text, text, uuid)   to service_role;
+grant execute on function public.pyramid_join(text, text, text, uuid)          to service_role;
 grant execute on function public.pyramid_start(text, text, jsonb)              to service_role;
 grant execute on function public.pyramid_state(text, text)                     to service_role;
 grant execute on function public.pyramid_answer(text, text, integer, integer[]) to service_role;
@@ -909,7 +949,51 @@ grant execute on function public.pyramid_leave(text, text)                     t
 
 
 -- ────────────────────────────────────────────────────────────────────
--- 8. 첫 공지 (테이블이 비어 있을 때만 1개 추가)
+-- 8. 회원 닉네임 정하기·바꾸기 (서버만 실행 가능)
+--    'ok' | 'taken'(다른 회원이 이미 쓰는 닉네임)
+--    닉네임을 바꾸면 그 회원이 쓴 글과 명예의 전당 기록의 닉네임도 함께 바뀌어요.
+-- ────────────────────────────────────────────────────────────────────
+
+create or replace function public.set_profile_nickname(
+  p_user_id  uuid,
+  p_nickname text
+)
+returns text
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if p_user_id is null then
+    raise exception 'invalid user';
+  end if;
+  if p_nickname is null or char_length(p_nickname) not between 1 and 12 then
+    raise exception 'invalid nickname';
+  end if;
+
+  begin
+    insert into public.profiles (id, nickname)
+    values (p_user_id, p_nickname)
+    on conflict (id) do update
+      set nickname = excluded.nickname, updated_at = now();
+  exception when unique_violation then
+    return 'taken';
+  end;
+
+  update public.yorijori_posts set nickname = p_nickname
+   where user_id = p_user_id and nickname <> p_nickname;
+  update public.game_scores set nickname = p_nickname
+   where user_id = p_user_id and nickname <> p_nickname;
+  return 'ok';
+end;
+$$;
+
+revoke all on function public.set_profile_nickname(uuid, text) from public, anon, authenticated;
+grant execute on function public.set_profile_nickname(uuid, text) to service_role;
+
+
+-- ────────────────────────────────────────────────────────────────────
+-- 9. 첫 공지 (테이블이 비어 있을 때만 1개 추가)
 -- ────────────────────────────────────────────────────────────────────
 
 insert into public.notices (title, content, is_pinned)
@@ -933,6 +1017,11 @@ where not exists (select 1 from public.notices);
 --                     (teacher_commented_at은 자동으로 채워져요)
 --  • 글 숨기기     : yorijori_posts → 해당 글의 is_hidden = true
 --  • 점수 숨기기   : game_scores → 해당 기록의 is_hidden = true
+--  • 회원 보기     : profiles (닉네임) / Authentication → Users (구글 계정)
+--  • 회원 지우기   : Authentication → Users → 해당 회원 Delete user
+--                     (닉네임은 함께 지워지고, 글과 기록은 계정 연결만 끊겨서 남아요)
+--  • 회원 닉네임 바꾸기 (글·기록 닉네임도 함께 바뀌어요):
+--      select public.set_profile_nickname('회원 id', '새닉네임');
 --
 --  SQL로 하고 싶다면 예시:
 --    insert into public.notices (title, content, is_pinned) values ('제목', '내용', false);

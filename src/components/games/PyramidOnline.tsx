@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { Honeypot } from "@/components/Honeypot";
+import { LoginHint, MemberNickname, useMember } from "@/components/MemberProvider";
 import { PrivacyNotice } from "@/components/StatusMessages";
 import { PYRAMID_RULES } from "@/lib/games";
 import { LIMITS } from "@/lib/limits";
@@ -203,6 +204,7 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
 /* ─────────────────────────── 처음 화면: 방 만들기 / 들어가기 ─────────────────────────── */
 
 function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session: PyramidSession) => void }) {
+  const member = useMember();
   const [open, setOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [code, setCode] = useState("");
@@ -230,7 +232,8 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
   }
 
   const checkedNickname = (): string | null => {
-    const trimmed = nickname.trim();
+    // 회원이면 회원 닉네임을 써요. (서버도 회원 닉네임으로 다시 정해요)
+    const trimmed = member.status === "member" ? member.nickname : nickname.trim();
     if (trimmed.length < LIMITS.nickname.min || trimmed.length > LIMITS.nickname.max) {
       setError(`닉네임은 ${LIMITS.nickname.min}~${LIMITS.nickname.max}자로 써 주세요.`);
       return null;
@@ -240,7 +243,7 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
 
   const finish = (name: string, data: Record<string, unknown>) => {
     if (typeof data.code === "string" && typeof data.token === "string") {
-      saveNickname(name);
+      if (member.status !== "member") saveNickname(name);
       onJoined({ code: data.code, token: data.token });
     } else {
       setError("잠시 후 다시 시도해 주세요.");
@@ -285,20 +288,28 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
 
       <PrivacyNotice />
 
-      <div className="space-y-1.5">
-        <label htmlFor="pyramid-nickname" className="block text-sm font-bold">
-          닉네임 <span className="font-medium text-slate-500">(1~12자)</span>
-        </label>
-        <input
-          id="pyramid-nickname"
-          className="input w-full"
-          value={nickname}
-          onChange={(event) => setNickname(event.target.value)}
-          maxLength={LIMITS.nickname.max}
-          placeholder="예) 피타고라스123"
-          autoComplete="off"
-        />
-      </div>
+      {member.status === "member" ? (
+        <div className="space-y-1.5">
+          <p className="block text-sm font-bold">닉네임</p>
+          <MemberNickname nickname={member.nickname} />
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <label htmlFor="pyramid-nickname" className="block text-sm font-bold">
+            닉네임 <span className="font-medium text-slate-500">(1~12자)</span>
+          </label>
+          <input
+            id="pyramid-nickname"
+            className="input w-full"
+            value={nickname}
+            onChange={(event) => setNickname(event.target.value)}
+            maxLength={LIMITS.nickname.max}
+            placeholder="예) 피타고라스123"
+            autoComplete="off"
+          />
+          <LoginHint next="/games?game=pyramid" pending={member.status === "pending"} />
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <section className="flex flex-col gap-3 rounded-3xl border-2 border-ink bg-violet-50 p-4">

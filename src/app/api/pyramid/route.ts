@@ -1,8 +1,8 @@
 import { randomBytes, randomInt } from "node:crypto";
 
 import { PYRAMID_RULES } from "@/lib/games";
+import { getMember, getWriterHash, resolveWriter } from "@/lib/members";
 import { createRoom, getState, joinRoom, leaveRoom, startGame, submitAnswer } from "@/lib/pyramid/server";
-import { getClientHash } from "@/lib/security/ip-hash";
 import { moderate } from "@/lib/security/moderation";
 import { claimWriteQuota } from "@/lib/security/rate-limit";
 import { genericError, jsonResponse, readJsonBody } from "@/lib/security/request-guard";
@@ -16,7 +16,8 @@ import { firstIssueMessage, pyramidInputSchema, type PyramidInput } from "@/lib/
  * 검사 순서
  * 1) 같은 사이트 요청 · JSON · 크기 제한
  * 2) zod 입력값 검사 (닉네임 1~12자, 방 코드 6자리, 토큰 형식, 답은 자연수 15개 이하)
- * 3) 방 만들기·들어가기: 허니팟, 닉네임 링크·개인정보·비속어, IP 해시 기준 횟수 제한
+ * 3) 방 만들기·들어가기: 허니팟, 회원 닉네임 확인(회원은 회원 닉네임으로, 그 밖에는 회원 닉네임과 겹치지 않게),
+ *    닉네임 링크·개인정보·비속어, 횟수 제한(회원은 계정마다, 그 밖에는 IP 해시마다)
  * 4) 나머지: 참가자 비밀 토큰으로 확인 (데이터베이스에는 토큰 해시만 있어요)
  */
 
@@ -37,23 +38,29 @@ async function handle(request: Request, input: PyramidInput) {
       if (input.website?.trim()) {
         return jsonResponse({ ok: true, code: String(randomInt(0, 1_000_000)).padStart(6, "0"), token: fakeToken() }, 201);
       }
-      const problem = moderate([{ label: "닉네임", value: input.nickname }]);
+      const member = await getMember();
+      const writer = await resolveWriter(member, input.nickname);
+      if (!writer.ok) return jsonResponse({ ok: false, message: writer.message }, 400);
+      const problem = moderate([{ label: "닉네임", value: writer.nickname }]);
       if (problem) return jsonResponse({ ok: false, message: problem }, 400);
-      if (!(await claimWriteQuota(getClientHash(request.headers), "room"))) {
+      if (!(await claimWriteQuota(getWriterHash(request.headers, member), "room"))) {
         return jsonResponse({ ok: false, message: "방을 너무 많이 만들었어요. 잠시 후 다시 시도해 주세요." }, 429);
       }
-      const { code, token } = await createRoom(input.nickname);
+      const { code, token } = await createRoom(writer.nickname, writer.userId);
       return jsonResponse({ ok: true, code, token }, 201);
     }
 
     case "join": {
       if (input.website?.trim()) return jsonResponse({ ok: true, code: input.code, token: fakeToken() }, 201);
-      const problem = moderate([{ label: "닉네임", value: input.nickname }]);
+      const member = await getMember();
+      const writer = await resolveWriter(member, input.nickname);
+      if (!writer.ok) return jsonResponse({ ok: false, message: writer.message }, 400);
+      const problem = moderate([{ label: "닉네임", value: writer.nickname }]);
       if (problem) return jsonResponse({ ok: false, message: problem }, 400);
-      if (!(await claimWriteQuota(getClientHash(request.headers), "join"))) {
+      if (!(await claimWriteQuota(getWriterHash(request.headers, member), "join"))) {
         return jsonResponse({ ok: false, message: "방 들어가기를 너무 많이 시도했어요. 1분 뒤에 다시 해 주세요." }, 429);
       }
-      const { status, token } = await joinRoom(input.code, input.nickname);
+      const { status, token } = await joinRoom(input.code, writer.nickname, writer.userId);
       switch (status) {
         case "ok":
           return jsonResponse({ ok: true, code: input.code, token }, 201);

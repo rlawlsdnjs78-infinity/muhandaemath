@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { Honeypot } from "@/components/Honeypot";
 import { MathText } from "@/components/MathText";
+import { LoginHint, MemberNickname, useMember } from "@/components/MemberProvider";
 import { PrivacyNotice } from "@/components/StatusMessages";
 import { postJson } from "@/lib/client-api";
 import { CATEGORY_STYLE, LIMITS, POST_CATEGORIES, type PostCategory } from "@/lib/limits";
@@ -18,6 +19,7 @@ type Status = "idle" | "saving" | "saved" | "error";
  */
 export function PostForm() {
   const router = useRouter();
+  const member = useMember();
   const [open, setOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [category, setCategory] = useState<PostCategory | "">("");
@@ -31,7 +33,13 @@ export function PostForm() {
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const values = { nickname: nickname.trim(), title: title.trim(), content: content.trim() };
+    // 회원이면 회원 닉네임을 써요. (서버도 회원 닉네임으로 다시 정해요)
+    const isMember = member.status === "member";
+    const values = {
+      nickname: isMember ? member.nickname : nickname.trim(),
+      title: title.trim(),
+      content: content.trim(),
+    };
     if (!values.nickname || !category || !values.title || !values.content) {
       setStatus("error");
       setMessage("닉네임, 분류, 제목, 내용을 모두 채워 주세요.");
@@ -41,7 +49,7 @@ export function PostForm() {
     setStatus("saving");
     const result = await postJson("/api/posts", { ...values, category, website });
     if (result.ok) {
-      saveNickname(values.nickname);
+      if (!isMember) saveNickname(values.nickname);
       setStatus("saved");
       setMessage(result.message);
       setOpen(false);
@@ -70,11 +78,12 @@ export function PostForm() {
           onClick={() => {
             setOpen(true);
             setStatus("idle");
-            if (!nickname) setNickname(readSavedNickname());
+            if (!nickname && member.status !== "member") setNickname(readSavedNickname());
           }}
         >
           ✏️ 새 글 쓰기
         </button>
+        {member.status !== "member" && <LoginHint next="/yorijori" pending={member.status === "pending"} />}
       </div>
     );
   }
@@ -91,21 +100,28 @@ export function PostForm() {
       <PrivacyNotice />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="post-nickname" className="mb-1 block text-sm font-bold">
-            닉네임 <span className="font-normal text-slate-500">(1~{LIMITS.nickname.max}자)</span>
-          </label>
-          <input
-            id="post-nickname"
-            className="input"
-            value={nickname}
-            onChange={(event) => setNickname(event.target.value)}
-            maxLength={LIMITS.nickname.max}
-            placeholder="예) 피타고라스123"
-            autoComplete="off"
-            required
-          />
-        </div>
+        {member.status === "member" ? (
+          <div>
+            <p className="mb-1 block text-sm font-bold">닉네임</p>
+            <MemberNickname nickname={member.nickname} />
+          </div>
+        ) : (
+          <div>
+            <label htmlFor="post-nickname" className="mb-1 block text-sm font-bold">
+              닉네임 <span className="font-normal text-slate-500">(1~{LIMITS.nickname.max}자)</span>
+            </label>
+            <input
+              id="post-nickname"
+              className="input"
+              value={nickname}
+              onChange={(event) => setNickname(event.target.value)}
+              maxLength={LIMITS.nickname.max}
+              placeholder="예) 피타고라스123"
+              autoComplete="off"
+              required
+            />
+          </div>
+        )}
 
         <fieldset>
           <legend className="mb-1 block text-sm font-bold">분류</legend>

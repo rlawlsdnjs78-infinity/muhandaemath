@@ -142,9 +142,31 @@ export const pyramidInputSchema = z.discriminatedUnion(
   { error: "요청 형식이 올바르지 않아요. 페이지를 새로고침해 주세요." },
 );
 
+/**
+ * 내 계정 (POST /api/account)
+ * - nickname: 닉네임 정하기(회원가입 마무리)·바꾸기. 처음 정할 때는 안내 동의(agree: true)가 필요해요.
+ * - logout: 로그아웃 / delete: 회원 탈퇴
+ */
+export const accountInputSchema = z.discriminatedUnion(
+  "action",
+  [
+    z
+      .object({
+        action: z.literal("nickname"),
+        nickname: nicknameField,
+        agree: z.boolean({ error: "요청 형식이 올바르지 않아요." }).optional(),
+      })
+      .strict(),
+    z.object({ action: z.literal("logout") }).strict(),
+    z.object({ action: z.literal("delete") }).strict(),
+  ],
+  { error: "요청 형식이 올바르지 않아요. 페이지를 새로고침해 주세요." },
+);
+
 export type PostInput = z.infer<typeof postInputSchema>;
 export type ScoreInput = z.infer<typeof scoreInputSchema>;
 export type PyramidInput = z.infer<typeof pyramidInputSchema>;
+export type AccountInput = z.infer<typeof accountInputSchema>;
 
 /**
  * 검사 실패 시 학생에게 보여 줄 첫 번째 안내 문구.

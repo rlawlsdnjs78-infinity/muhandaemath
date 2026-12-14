@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 
+import { MemberProvider } from "@/components/MemberProvider";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
+import { getMemberViewSafe } from "@/lib/members";
 
 import "./globals.css";
 
@@ -26,6 +28,8 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   // 요청마다 새로운 CSP nonce를 쓰려면 모든 페이지를 요청 시점에 렌더링해야 해요.
   await connection();
+  // 로그인 상태 (로그인 쿠키가 없는 방문자는 Supabase에 묻지 않아요)
+  const member = await getMemberViewSafe();
 
   return (
     <html lang="ko" className="h-full antialiased">
@@ -36,9 +40,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         >
           본문으로 바로가기
         </a>
-        <SiteHeader />
+        <SiteHeader member={member} />
         <main id="main" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:py-10">
-          {children}
+          <MemberProvider member={member}>{children}</MemberProvider>
         </main>
         <SiteFooter />
       </body>

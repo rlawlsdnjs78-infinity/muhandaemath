@@ -1,9 +1,12 @@
 import Link from "next/link";
 
+import type { MemberView } from "@/lib/member-types";
+
+import { AccountButton } from "./AccountButton";
 import { InfinityLogo } from "./InfinityLogo";
 import { NavLinks } from "./NavLinks";
 
-export function SiteHeader() {
+export function SiteHeader({ member }: { member: MemberView }) {
   return (
     <header className="sticky top-0 z-40 border-b-2 border-ink bg-white/90 backdrop-blur">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
@@ -13,6 +16,10 @@ export function SiteHeader() {
             무한대수학반
           </span>
         </Link>
+        {/* 휴대폰: 로고 오른쪽 / 넓은 화면: 메뉴 오른쪽 */}
+        <div className="sm:order-last">
+          <AccountButton member={member} />
+        </div>
         <NavLinks />
       </div>
     </header>

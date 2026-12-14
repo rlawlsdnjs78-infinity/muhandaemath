@@ -34,7 +34,8 @@ async function callRpc<T>(name: string, args: Record<string, unknown>): Promise<
   return data as T;
 }
 
-export async function createRoom(nickname: string): Promise<{ code: string; token: string }> {
+/** userId: 로그인한 회원이면 계정 id (대결이 끝나면 명예의 전당 기록이 계정과 연결돼요) */
+export async function createRoom(nickname: string, userId: string | null): Promise<{ code: string; token: string }> {
   const token = newPlayerToken();
   const tokenHash = hashToken(token);
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -43,6 +44,7 @@ export async function createRoom(nickname: string): Promise<{ code: string; toke
       p_code: code,
       p_nickname: nickname,
       p_token_hash: tokenHash,
+      p_user_id: userId,
     });
     if (created === true) return { code, token };
   }
@@ -51,12 +53,17 @@ export async function createRoom(nickname: string): Promise<{ code: string; toke
 
 export type JoinStatus = "ok" | "not_found" | "started" | "full" | "nickname_taken";
 
-export async function joinRoom(code: string, nickname: string): Promise<{ status: JoinStatus; token: string | null }> {
+export async function joinRoom(
+  code: string,
+  nickname: string,
+  userId: string | null,
+): Promise<{ status: JoinStatus; token: string | null }> {
   const token = newPlayerToken();
   const status = await callRpc<JoinStatus>("pyramid_join", {
     p_code: code,
     p_nickname: nickname,
     p_token_hash: hashToken(token),
+    p_user_id: userId,
   });
   return { status, token: status === "ok" ? token : null };
 }
