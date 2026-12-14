@@ -1,6 +1,6 @@
 import { GENERIC_ERROR_MESSAGE } from "./limits";
 
-export type ApiResult = { ok: boolean; message: string };
+export type ApiResult = { ok: boolean; message: string; nickname?: string };
 
 /**
  * 브라우저 → Next.js 서버(Route Handler)로 저장 요청을 보내요.
@@ -20,7 +20,12 @@ export async function postJson(url: "/api/posts" | "/api/scores" | "/api/account
       data && typeof data === "object" && typeof (data as { message?: unknown }).message === "string"
         ? (data as { message: string }).message
         : GENERIC_ERROR_MESSAGE;
-    return { ok: response.ok && (data as { ok?: unknown } | null)?.ok === true, message };
+    const nickname = (data as { nickname?: unknown } | null)?.nickname;
+    return {
+      ok: response.ok && (data as { ok?: unknown } | null)?.ok === true,
+      message,
+      ...(typeof nickname === "string" ? { nickname } : {}),
+    };
   } catch {
     return { ok: false, message: GENERIC_ERROR_MESSAGE };
   }

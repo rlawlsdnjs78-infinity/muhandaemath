@@ -80,8 +80,15 @@ describe("로그인 쿠키", () => {
 });
 
 describe("내 계정 요청 검사", () => {
-  it("닉네임 정하기 (동의 여부는 선택 항목)", () => {
-    const result = accountInputSchema.safeParse({ action: "nickname", nickname: "  수학왕 ", agree: true });
+  it("회원가입은 동의 체크(true)만 받아요 (닉네임은 서버가 정함)", () => {
+    expect(accountInputSchema.safeParse({ action: "signup", agree: true }).success).toBe(true);
+    expect(accountInputSchema.safeParse({ action: "signup", agree: false }).success).toBe(false);
+    expect(accountInputSchema.safeParse({ action: "signup" }).success).toBe(false);
+    expect(accountInputSchema.safeParse({ action: "signup", agree: true, nickname: "수학왕" }).success).toBe(false);
+  });
+
+  it("닉네임 바꾸기", () => {
+    const result = accountInputSchema.safeParse({ action: "nickname", nickname: "  수학왕 " });
     expect(result.success).toBe(true);
     if (result.success && result.data.action === "nickname") expect(result.data.nickname).toBe("수학왕");
     expect(accountInputSchema.safeParse({ action: "nickname", nickname: "수학왕" }).success).toBe(true);
@@ -93,8 +100,9 @@ describe("내 계정 요청 검사", () => {
     expect(accountInputSchema.safeParse({ action: "nickname", nickname: "   " }).success).toBe(false);
   });
 
-  it("동의 값은 참/거짓만", () => {
-    expect(accountInputSchema.safeParse({ action: "nickname", nickname: "수학왕", agree: "yes" }).success).toBe(false);
+  it("동의 값은 true만, 닉네임 바꾸기에는 동의 항목이 없어요", () => {
+    expect(accountInputSchema.safeParse({ action: "signup", agree: "yes" }).success).toBe(false);
+    expect(accountInputSchema.safeParse({ action: "nickname", nickname: "수학왕", agree: true }).success).toBe(false);
   });
 
   it("로그아웃·탈퇴는 다른 값을 받지 않아요", () => {

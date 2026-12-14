@@ -1,4 +1,4 @@
-import { deleteMemberAccount, getMember, getWriterHash, setMemberNickname } from "@/lib/members";
+import { autoSignup, deleteMemberAccount, getMember, getWriterHash, setMemberNickname } from "@/lib/members";
 import { moderate } from "@/lib/security/moderation";
 import { claimWriteSlot } from "@/lib/security/rate-limit";
 import { genericError, jsonResponse, readJsonBody } from "@/lib/security/request-guard";
@@ -10,7 +10,8 @@ import { createAuthClient } from "@/lib/supabase/auth-server";
  * 내 계정 (POST /api/account)
  *
  * action
- * - nickname: 닉네임 정하기(회원가입 마무리)·바꾸기
+ * - signup:   회원가입 마무리 (동의 체크 → 닉네임은 구글 이메일 아이디로 자동으로 정해요)
+ * - nickname: 닉네임 바꾸기
  * - logout:   로그아웃 (이 기기의 로그인 쿠키를 지워요)
  * - delete:   회원 탈퇴 (구글 로그인 계정과 닉네임을 지워요. 글·기록은 연결만 끊겨요)
  *
@@ -18,7 +19,8 @@ import { createAuthClient } from "@/lib/supabase/auth-server";
  * 1) 같은 사이트 요청 · JSON · 크기 제한
  * 2) zod 입력값 검사 (정해진 항목만)
  * 3) 로그인 확인 (서버가 로그인 쿠키의 서명을 확인)
- * 4) 닉네임: 동의 여부(처음일 때), 링크·개인정보·비속어, 도배 방지, 다른 회원과 겹치는지
+ * 4) 회원가입: 동의 체크, 도배 방지, 이메일 아이디로 닉네임(겹치면 숫자를 붙임)
+ * 5) 닉네임 바꾸기: 링크·개인정보·비속어, 도배 방지, 다른 회원과 겹치는지
  */
 
 async function signOutHere(request: Request): Promise<void> {
@@ -57,12 +59,23 @@ export async function POST(request: Request) {
       return jsonResponse({ ok: true, message: "탈퇴했어요. 그동안 함께해 줘서 고마워요!" }, 200);
     }
 
-    // 닉네임 정하기·바꾸기
-    const isFirstTime = member.status === "pending";
-    if (isFirstTime && input.agree !== true) {
-      return jsonResponse({ ok: false, message: "회원가입 안내를 읽고 동의에 체크해 주세요." }, 400);
+    if (input.action === "signup") {
+      if (member.status === "member") {
+        return jsonResponse({ ok: true, message: "이미 가입했어요.", nickname: member.nickname }, 200);
+      }
+      const allowed = await claimWriteSlot(getWriterHash(request.headers, member), "profile");
+      if (!allowed) {
+        return jsonResponse({ ok: false, message: "잠시 후 다시 눌러 주세요." }, 429);
+      }
+      const nickname = await autoSignup(member.userId);
+      return jsonResponse({ ok: true, message: `회원가입을 마쳤어요! 닉네임은 '${nickname}'이에요 🎉`, nickname }, 201);
     }
-    if (member.status === "member" && member.nickname === input.nickname) {
+
+    // 닉네임 바꾸기 (회원가입은 위의 signup으로만)
+    if (member.status === "pending") {
+      return jsonResponse({ ok: false, message: "먼저 회원가입을 마쳐 주세요." }, 400);
+    }
+    if (member.nickname === input.nickname) {
       return jsonResponse({ ok: true, message: "지금 쓰고 있는 닉네임이에요." }, 200);
     }
 
@@ -78,10 +91,7 @@ export async function POST(request: Request) {
     if (status === "taken") {
       return jsonResponse({ ok: false, message: "다른 회원이 이미 쓰고 있는 닉네임이에요. 다른 닉네임을 골라 주세요." }, 409);
     }
-    return jsonResponse(
-      { ok: true, message: isFirstTime ? "회원가입을 마쳤어요! 환영해요 🎉" : "닉네임을 바꿨어요!" },
-      isFirstTime ? 201 : 200,
-    );
+    return jsonResponse({ ok: true, message: "닉네임을 바꿨어요!" }, 200);
   } catch (error) {
     console.error("[api/account]", error instanceof Error ? error.message : "unknown error");
     return genericError();

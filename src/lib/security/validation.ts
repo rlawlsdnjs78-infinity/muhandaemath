@@ -171,13 +171,14 @@ export const pyramidInputSchema = z.discriminatedUnion(
 export const accountInputSchema = z.discriminatedUnion(
   "action",
   [
+    // 회원가입 마무리: 닉네임은 서버가 이메일 아이디로 정해요. (동의 체크만 받아요)
     z
       .object({
-        action: z.literal("nickname"),
-        nickname: nicknameField,
-        agree: z.boolean({ error: "요청 형식이 올바르지 않아요." }).optional(),
+        action: z.literal("signup"),
+        agree: z.literal(true, { error: "선생님의 설명을 들었다면 체크해 주세요." }),
       })
       .strict(),
+    z.object({ action: z.literal("nickname"), nickname: nicknameField }).strict(),
     z.object({ action: z.literal("logout") }).strict(),
     z.object({ action: z.literal("delete") }).strict(),
   ],

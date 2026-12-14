@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { AccountSettings, SignupForm } from "@/components/account/AccountForms";
 import { PageTitle } from "@/components/PageTitle";
 import { loginHref, safeNextPath } from "@/lib/auth-paths";
-import { getMember } from "@/lib/members";
+import { nicknameFromEmail } from "@/lib/auto-nickname";
+import { getMember, getMemberEmail } from "@/lib/members";
 
 export const metadata: Metadata = { title: "내 계정" };
 
@@ -19,11 +20,12 @@ export default async function AccountPage({ searchParams }: PageProps<"/account"
   if (member.status === "guest") redirect(loginHref(next === "/" ? "/account" : next));
 
   if (member.status === "pending") {
+    const suggestedNickname = nicknameFromEmail(await getMemberEmail(member.userId));
     return (
       <>
-        <PageTitle emoji="🎉" title="회원가입" description="거의 다 됐어요! 닉네임만 정하면 끝나요." />
+        <PageTitle emoji="🎉" title="회원가입" description="거의 다 됐어요! 안내를 확인하고 체크하면 끝나요." />
         <div className="mx-auto max-w-xl">
-          <SignupForm next={next} />
+          <SignupForm next={next} suggestedNickname={suggestedNickname} />
         </div>
       </>
     );
