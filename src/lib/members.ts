@@ -51,14 +51,20 @@ export async function getMemberViewSafe(): Promise<MemberView> {
   }
 }
 
-/** 이미 회원이 쓰고 있는 닉네임인지 (대소문자 구분 없이) */
+/**
+ * 이미 회원이 쓰고 있는 닉네임인지 (대소문자 구분 없이)
+ * 개수만 세는 요청(head: true)은 쓰지 않아요. supabase-js는 HEAD 요청이 내용 없는 404를 받으면
+ * 오류 대신 '결과 없음'으로 바꿔서, profiles 테이블이 없을 때도 조용히 통과해 버려요.
+ * 일반 조회는 테이블이 없으면 오류를 돌려주므로, 그때는 저장하지 않고 멈춰요.
+ */
 export async function isNicknameReserved(nickname: string): Promise<boolean> {
-  const { count, error } = await getAdminClient()
+  const { data, error } = await getAdminClient()
     .from("profiles")
-    .select("id", { count: "exact", head: true })
-    .eq("nickname_key", nickname.toLowerCase());
+    .select("id")
+    .eq("nickname_key", nickname.toLowerCase())
+    .limit(1);
   if (error) throw new Error(`profiles 닉네임 확인 실패: ${error.code || error.message || "unknown"}`);
-  return (count ?? 0) > 0;
+  return Array.isArray(data) && data.length > 0;
 }
 
 /** 회원 닉네임 정하기·바꾸기: 'ok' | 'taken' */
