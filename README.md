@@ -37,6 +37,15 @@
 > ⚠️ `SUPABASE_SECRET_KEY` 앞에 절대 `NEXT_PUBLIC_`을 붙이지 마세요. 붙이면 브라우저로 전송돼요.
 > 실수로 붙여도 빌드가 오류를 내며 멈추도록 막아 두었어요.
 
+값을 넣은 뒤에는 연결이 되는지 점검해 보세요. 키 값은 화면에 보여 주지 않고, 데이터도 바꾸지 않아요.
+
+```bash
+npm run check:supabase
+```
+
+(Windows PowerShell에서는 `npm.cmd run check:supabase`) — 값 형식, 공개 키 읽기, 방문자 읽기 차단(RLS),
+비밀 키 연결, 최신 `schema.sql` 적용 여부를 차례로 확인해요.
+
 ### ③ 실행하기
 
 ```bash
@@ -110,10 +119,15 @@ npm run lint && npm run typecheck && npm run build
 npm audit
 ```
 
+```bash
+npm run check:supabase   # .env.local 값과 Supabase 연결 점검 (값은 출력하지 않음)
+```
+
 ## 6. 폴더 구조
 
 ```
 supabase/schema.sql            데이터베이스(테이블·RLS·도배 방지 함수)
+scripts/check-supabase.mjs     Supabase 연결 점검 (npm run check:supabase)
 src/proxy.ts                   요청마다 nonce를 넣은 Content-Security-Policy
 next.config.ts                 보안 헤더, 비밀 키 노출 방지 검사
 src/app/api/posts/route.ts     글 저장 (서버에서만)
