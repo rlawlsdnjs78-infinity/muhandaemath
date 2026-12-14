@@ -186,7 +186,17 @@ export const accountInputSchema = z.discriminatedUnion(
   { error: "요청 형식이 올바르지 않아요. 페이지를 새로고침해 주세요." },
 );
 
+/** 공지 작성 (선생님만): 제목·내용·중요 공지 여부만 받아요. */
+export const noticeInputSchema = z
+  .object({
+    title: textField("제목", LIMITS.noticeTitle, cleanSingleLine),
+    content: textField("내용", LIMITS.noticeContent, cleanMultiLine),
+    isPinned: z.boolean({ error: "요청 형식이 올바르지 않아요." }),
+  })
+  .strict();
+
 export type PostInput = z.infer<typeof postInputSchema>;
+export type NoticeInput = z.infer<typeof noticeInputSchema>;
 export type ScoreInput = z.infer<typeof scoreInputSchema>;
 export type PyramidInput = z.infer<typeof pyramidInputSchema>;
 export type AccountInput = z.infer<typeof accountInputSchema>;

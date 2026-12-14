@@ -7,6 +7,9 @@ export const LIMITS = {
   nickname: { min: 1, max: 12 },
   title: { min: 1, max: 100 },
   content: { min: 1, max: 1000 },
+  // 공지 (선생님만 써요. 요청 크기 제한 16KB 안에 들어가도록 4000자)
+  noticeTitle: { min: 1, max: 100 },
+  noticeContent: { min: 1, max: 4000 },
 } as const;
 
 export const POST_CATEGORIES = ["문제", "질문", "아이디어"] as const;

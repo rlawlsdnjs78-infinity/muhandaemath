@@ -9,7 +9,6 @@ import { GAME_IDS, GAMES } from "@/lib/games";
 const NAV_ITEMS = [
   { href: "/", label: "홈", emoji: "🏠" },
   { href: "/games", label: "미니게임", emoji: "🎮" },
-  { href: "/notices", label: "공지사항", emoji: "📢" },
   { href: "/yorijori", label: "요리조리", emoji: "🔍" },
 ] as const;
 
@@ -153,7 +152,7 @@ export function NavLinks() {
 
   return (
     <nav aria-label="주요 메뉴" className="w-full sm:w-auto">
-      <ul className="relative grid grid-cols-4 gap-1.5 sm:flex sm:gap-2">
+      <ul className="relative grid grid-cols-3 gap-1.5 sm:flex sm:gap-2">
         {NAV_ITEMS.map((item) => {
           const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           if (item.href === "/games") return <GamesNavItem key={item.href} item={item} active={active} />;

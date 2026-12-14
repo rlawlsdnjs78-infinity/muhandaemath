@@ -22,6 +22,16 @@ export async function isTeacher(member: Member): Promise<boolean> {
   return Boolean(user?.email_confirmed_at) && isTeacherEmail(user?.email, teachers);
 }
 
+/** 화면 표시용: 확인 중 오류가 나면 선생님이 아닌 것으로 봐요. (원인은 서버 로그에만) */
+export async function isTeacherSafe(member: Member): Promise<boolean> {
+  try {
+    return await isTeacher(member);
+  } catch (error) {
+    console.error("[teacher]", error instanceof Error ? error.message : "unknown error");
+    return false;
+  }
+}
+
 export type MemberRow = {
   /** 아직 닉네임을 정하지 않았으면(가입 중) null */
   nickname: string | null;

@@ -2,10 +2,13 @@ export function PageTitle({
   emoji,
   title,
   description,
+  action,
 }: {
   emoji: string;
   title: string;
   description?: string;
+  /** 제목 줄 오른쪽 끝에 놓을 버튼 (예: 공지 작성) */
+  action?: React.ReactNode;
 }) {
   return (
     <div className="mb-6 flex items-start gap-3 sm:mb-8">
@@ -15,10 +18,11 @@ export function PageTitle({
       >
         {emoji}
       </span>
-      <div>
+      <div className="min-w-0 flex-1">
         <h1 className="text-2xl font-black sm:text-3xl">{title}</h1>
         {description && <p className="mt-1 text-sm text-slate-600 sm:text-base">{description}</p>}
       </div>
+      {action && <div className="shrink-0 self-center">{action}</div>}
     </div>
   );
 }
