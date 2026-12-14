@@ -5,28 +5,23 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Honeypot } from "@/components/Honeypot";
 import { LoginHint, MemberNickname, useMember } from "@/components/MemberProvider";
 import { PrivacyNotice } from "@/components/StatusMessages";
-import { PYRAMID_RULES } from "@/lib/games";
+import { unknownCount } from "@/lib/balance/puzzle";
+import { GAMES, MATCH_RULES, type OnlineGameId } from "@/lib/games";
 import { LIMITS } from "@/lib/limits";
 import { readSavedNickname, saveNickname } from "@/lib/nickname-storage";
-import {
-  getServerSessionSnapshot,
-  getSessionSnapshot,
-  parseSession,
-  pyramidRequest,
-  setSession,
-  subscribeSession,
-  type PyramidSession,
-} from "@/lib/pyramid/client";
+import { getServerSessionSnapshot, matchRequest, parseSession, sessionStore, type MatchSession } from "@/lib/pyramid/client";
 import { blankIndices } from "@/lib/pyramid/puzzle";
-import type { PyramidPlayer, PyramidState } from "@/lib/pyramid/types";
+import type { MatchPlayer, MatchState } from "@/lib/pyramid/types";
 
+import { BalanceBoard, BalanceInputs, BalanceSolution } from "./BalanceBoard";
 import { GameIntro } from "./GameFrame";
 import { PyramidBoard } from "./PyramidBoard";
 
 /**
- * 수식 피라미드 온라인 대결
+ * 온라인 대결 (양팔 저울·수식 피라미드 공용)
  * - 방 만들기/들어가기 → 대기실 → (카운트다운 → 라운드 → 결과) × 5 → 최종 순위
  * - 화면은 1초쯤마다 서버에 현재 상태를 물어봐요. 시간·순위·점수는 모두 서버가 정해요.
+ * - 게임마다 다른 것은 문제 판(피라미드·저울)과 답 쓰는 칸뿐이에요.
  */
 
 const MEDALS = ["🥇", "🥈", "🥉"];
@@ -34,7 +29,7 @@ const MEDALS = ["🥇", "🥈", "🥉"];
 type Message = { kind: "ok" | "error"; text: string; id: number } | null;
 
 /** 다음에 서버에 물어볼 때까지 기다릴 시간 (라운드 시작·끝 순간에는 조금 더 빨리) */
-function nextPollDelay(state: PyramidState): number {
+function nextPollDelay(state: MatchState): number {
   if (state.status === "lobby") return 1500;
   const events: number[] = [];
   if (state.roundStartsAt !== null && state.roundClosedAt === null) {
@@ -47,14 +42,22 @@ function nextPollDelay(state: PyramidState): number {
 }
 
 /** 같은 점수는 같은 순위 */
-function rankOf(players: PyramidPlayer[], player: PyramidPlayer): number {
+function rankOf(players: MatchPlayer[], player: MatchPlayer): number {
   return 1 + players.filter((other) => other.score > player.score).length;
 }
 
-export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
-  const raw = useSyncExternalStore(subscribeSession, getSessionSnapshot, getServerSessionSnapshot);
+/** 라운드가 시작되기 전에 보여 주는 한 줄 안내 */
+function roundHint(state: MatchState): string {
+  if (state.game === "pyramid") return "위 칸 = 아래 두 칸의 합. 빈칸을 모두 채워요!";
+  if (state.round >= state.totalRounds) return "마지막 라운드! 저울 2개를 보고 ■와 ●의 무게를 모두 찾아요!";
+  return "저울이 평형을 이루는 상자 ■ 하나의 무게를 찾아요!";
+}
+
+export function OnlineMatch({ game, onFinished }: { game: OnlineGameId; onFinished: () => void }) {
+  const store = sessionStore(game);
+  const raw = useSyncExternalStore(store.subscribe, store.getSnapshot, getServerSessionSnapshot);
   const session = useMemo(() => parseSession(raw), [raw]);
-  const [state, setState] = useState<PyramidState | null>(null);
+  const [state, setState] = useState<MatchState | null>(null);
   const [offset, setOffset] = useState(0);
   const [clock, setClock] = useState(0);
   const [trouble, setTrouble] = useState(false);
@@ -62,12 +65,15 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
   const finishedCode = useRef<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  const reset = useCallback((message = "") => {
-    setState(null);
-    setTrouble(false);
-    setNotice(message);
-    setSession(null);
-  }, []);
+  const reset = useCallback(
+    (message = "") => {
+      setState(null);
+      setTrouble(false);
+      setNotice(message);
+      store.set(null);
+    },
+    [store],
+  );
 
   // 참가 중인 방의 상태를 계속 물어봐요.
   useEffect(() => {
@@ -77,10 +83,15 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
     let failures = 0;
 
     const poll = async () => {
-      const response = await pyramidRequest({ action: "state", code: session.code, token: session.token });
+      const response = await matchRequest({ action: "state", code: session.code, token: session.token });
       if (cancelled) return;
       if (response.ok && response.data.state) {
-        const next = response.data.state as PyramidState;
+        const next = response.data.state as MatchState;
+        if (next.game !== game) {
+          // 다른 게임의 방이면 (보통은 일어나지 않아요) 처음 화면으로
+          reset();
+          return;
+        }
         const now = Date.now();
         failures = 0;
         setTrouble(false);
@@ -102,7 +113,7 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [session, reset]);
+  }, [session, reset, game]);
 
   // 카운트다운·남은 시간 표시용 시계
   const status = state?.status;
@@ -129,7 +140,7 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
         ? "final"
         : state.roundClosedAt !== null
           ? "break"
-          : state.cells
+          : state.cells || state.scales
             ? "play"
             : "countdown";
   const phaseKey = `${phase}:${state?.round ?? 0}`;
@@ -148,18 +159,19 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
   }, [phaseKey]);
 
   const leave = useCallback(async () => {
-    if (session) await pyramidRequest({ action: "leave", code: session.code, token: session.token });
+    if (session) await matchRequest({ action: "leave", code: session.code, token: session.token });
     reset();
   }, [reset, session]);
 
   if (!session) {
     return (
-      <PyramidEntry
+      <MatchEntry
+        game={game}
         notice={notice}
         onJoined={(next) => {
           setNotice("");
           setState(null);
-          setSession(next);
+          store.set(next);
         }}
       />
     );
@@ -168,7 +180,7 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
   if (!state) {
     return (
       <div className="space-y-4 py-10 text-center">
-        <p className="animate-pulse text-lg font-black">🔺 방에 연결하는 중…</p>
+        <p className="animate-pulse text-lg font-black">{GAMES[game].emoji} 방에 연결하는 중…</p>
         {trouble && <TroubleBanner />}
         <button type="button" className="btn btn-white" onClick={() => reset()}>
           처음으로
@@ -186,7 +198,7 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
     body = <FinalResult state={state} onExit={() => reset()} />;
   } else if (phase === "break") {
     body = <RoundBreak state={state} serverNow={serverNow} />;
-  } else if (phase === "countdown" || !state.cells || state.roundStartsAt === null || serverNow < state.roundStartsAt) {
+  } else if (phase === "countdown" || state.roundStartsAt === null || serverNow < state.roundStartsAt) {
     body = <Countdown state={state} serverNow={serverNow} />;
   } else {
     body = <RoundPlay key={`${state.code}-${state.round}`} state={state} session={session} serverNow={serverNow} onGone={reset} />;
@@ -203,7 +215,16 @@ export function PyramidOnline({ onFinished }: { onFinished: () => void }) {
 
 /* ─────────────────────────── 처음 화면: 방 만들기 / 들어가기 ─────────────────────────── */
 
-function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session: PyramidSession) => void }) {
+function MatchEntry({
+  game,
+  notice,
+  onJoined,
+}: {
+  game: OnlineGameId;
+  notice: string;
+  onJoined: (session: MatchSession) => void;
+}) {
+  const info = GAMES[game];
   const member = useMember();
   const [open, setOpen] = useState(false);
   const [nickname, setNickname] = useState("");
@@ -221,7 +242,7 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
           </p>
         )}
         <GameIntro
-          game="pyramid"
+          game={game}
           onStart={() => {
             setNickname(readSavedNickname());
             setOpen(true);
@@ -255,7 +276,7 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
     if (!name || busy) return;
     setBusy("create");
     setError("");
-    const response = await pyramidRequest({ action: "create", nickname: name, website });
+    const response = await matchRequest({ action: "create", game, nickname: name, website });
     setBusy(null);
     if (response.ok) finish(name, response.data);
     else setError(response.message);
@@ -271,7 +292,7 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
     }
     setBusy("join");
     setError("");
-    const response = await pyramidRequest({ action: "join", code: digits, nickname: name, website });
+    const response = await matchRequest({ action: "join", game, code: digits, nickname: name, website });
     setBusy(null);
     if (response.ok) finish(name, response.data);
     else setError(response.message);
@@ -280,7 +301,9 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
   return (
     <div className="relative space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xl font-black">🔺 수식 피라미드 온라인 대결</h3>
+        <h3 className="text-xl font-black">
+          {info.emoji} {info.title} 온라인 대결
+        </h3>
         <button type="button" className="btn btn-white px-3 py-1.5 text-sm" onClick={() => setOpen(false)}>
           ← 규칙 보기
         </button>
@@ -295,11 +318,11 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
         </div>
       ) : (
         <div className="space-y-1.5">
-          <label htmlFor="pyramid-nickname" className="block text-sm font-bold">
+          <label htmlFor={`${game}-nickname`} className="block text-sm font-bold">
             닉네임 <span className="font-medium text-slate-500">(1~12자)</span>
           </label>
           <input
-            id="pyramid-nickname"
+            id={`${game}-nickname`}
             className="input w-full"
             value={nickname}
             onChange={(event) => setNickname(event.target.value)}
@@ -307,7 +330,7 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
             placeholder="예) 피타고라스123"
             autoComplete="off"
           />
-          <LoginHint next="/games?game=pyramid" pending={member.status === "pending"} />
+          <LoginHint next={`/games?game=${game}`} pending={member.status === "pending"} />
         </div>
       )}
 
@@ -325,12 +348,12 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
         <section className="flex flex-col gap-3 rounded-3xl border-2 border-ink bg-amber-50 p-4">
           <div>
             <h4 className="font-black">🚪 친구 방에 들어가기</h4>
-            <label htmlFor="pyramid-code" className="mt-1 block text-sm text-slate-600">
+            <label htmlFor={`${game}-code`} className="mt-1 block text-sm text-slate-600">
               친구에게 받은 방 코드 (숫자 6자리)
             </label>
           </div>
           <input
-            id="pyramid-code"
+            id={`${game}-code`}
             className="input w-full text-center text-2xl font-black tracking-[0.4em] tabular-nums"
             value={code}
             onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -365,16 +388,16 @@ function PyramidEntry({ notice, onJoined }: { notice: string; onJoined: (session
 
 /* ─────────────────────────── 대기실 ─────────────────────────── */
 
-function Lobby({ state, session, onGone }: { state: PyramidState; session: PyramidSession; onGone: (message: string) => void }) {
+function Lobby({ state, session, onGone }: { state: MatchState; session: MatchSession; onGone: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const players = state.players.filter((player) => !player.left);
-  const enough = players.length >= PYRAMID_RULES.minPlayers;
+  const enough = players.length >= MATCH_RULES.minPlayers;
 
   const start = async () => {
     setBusy(true);
     setError("");
-    const response = await pyramidRequest({ action: "start", code: session.code, token: session.token });
+    const response = await matchRequest({ action: "start", game: state.game, code: session.code, token: session.token });
     setBusy(false);
     if (response.gone) onGone(response.message);
     else if (!response.ok) setError(response.message);
@@ -390,7 +413,7 @@ function Lobby({ state, session, onGone }: { state: PyramidState; session: Pyram
         <p className="mt-2 text-sm text-slate-600">
           친구에게 이 코드를 알려 주세요.
           <br />
-          친구는 <strong>미니게임 → 수식 피라미드 → 친구 방에 들어가기</strong>에서 입력해요.
+          친구는 <strong>미니게임 → {GAMES[state.game].title} → 친구 방에 들어가기</strong>에서 입력해요.
         </p>
       </div>
 
@@ -418,7 +441,7 @@ function Lobby({ state, session, onGone }: { state: PyramidState; session: Pyram
           <button type="button" className="btn btn-primary px-8 py-3 text-lg" onClick={start} disabled={!enough || busy}>
             {busy ? "시작하는 중…" : "▶ 게임 시작"}
           </button>
-          {!enough && <p className="text-sm text-slate-600">{PYRAMID_RULES.minPlayers}명 이상 모이면 시작할 수 있어요.</p>}
+          {!enough && <p className="text-sm text-slate-600">{MATCH_RULES.minPlayers}명 이상 모이면 시작할 수 있어요.</p>}
         </div>
       ) : (
         <p className="animate-pulse font-bold text-slate-600">방장이 게임을 시작하기를 기다리고 있어요…</p>
@@ -435,7 +458,7 @@ function Lobby({ state, session, onGone }: { state: PyramidState; session: Pyram
 
 /* ─────────────────────────── 라운드 ─────────────────────────── */
 
-function RoundHeader({ state, seconds }: { state: PyramidState; seconds?: number }) {
+function RoundHeader({ state, seconds }: { state: MatchState; seconds?: number }) {
   const me = state.players.find((player) => player.isMe);
   return (
     <div className="flex items-center justify-between gap-3 text-sm font-bold">
@@ -448,7 +471,7 @@ function RoundHeader({ state, seconds }: { state: PyramidState; seconds?: number
   );
 }
 
-function Countdown({ state, serverNow }: { state: PyramidState; serverNow: number }) {
+function Countdown({ state, serverNow }: { state: MatchState; serverNow: number }) {
   const left = state.roundStartsAt === null ? 0 : Math.ceil((state.roundStartsAt - serverNow) / 1000);
   return (
     <div className="space-y-4">
@@ -458,7 +481,7 @@ function Countdown({ state, serverNow }: { state: PyramidState; serverNow: numbe
         <p key={left} className="mt-2 animate-pop text-7xl font-black text-violet-700">
           {left > 0 ? left : "시작!"}
         </p>
-        <p className="mt-3 text-sm text-slate-600">위 칸 = 아래 두 칸의 합. 빈칸을 모두 채워요!</p>
+        <p className="mt-3 text-sm text-slate-600">{roundHint(state)}</p>
       </div>
       <Scoreboard players={state.players} />
     </div>
@@ -471,13 +494,18 @@ function RoundPlay({
   serverNow,
   onGone,
 }: {
-  state: PyramidState;
-  session: PyramidSession;
+  state: MatchState;
+  session: MatchSession;
   serverNow: number;
   onGone: (message: string) => void;
 }) {
   const cells = useMemo(() => state.cells ?? [], [state.cells]);
-  const blanks = useMemo(() => blankIndices(cells), [cells]);
+  const scales = useMemo(() => state.scales ?? [], [state.scales]);
+  // 답을 쓰는 칸의 번호 — 피라미드: 빈칸의 칸 번호 / 저울: 0(■), 1(●)
+  const slots = useMemo(
+    () => (state.game === "balance" ? Array.from({ length: unknownCount(scales) }, (_, kind) => kind) : blankIndices(cells)),
+    [state.game, scales, cells],
+  );
   const [values, setValues] = useState<Record<number, string>>({});
   const [message, setMessage] = useState<Message>(null);
   const [busy, setBusy] = useState(false);
@@ -498,17 +526,21 @@ function RoundPlay({
 
   const submit = async () => {
     if (solve || busy) return;
-    if (blanks.some((index) => !values[index])) {
-      setMessage({ kind: "error", text: "빈칸을 모두 채워 주세요.", id: Date.now() });
+    if (slots.some((index) => !values[index])) {
+      setMessage({
+        kind: "error",
+        text: state.game === "balance" ? "무게를 모두 써 주세요." : "빈칸을 모두 채워 주세요.",
+        id: Date.now(),
+      });
       return;
     }
     setBusy(true);
-    const response = await pyramidRequest({
+    const response = await matchRequest({
       action: "answer",
       code: session.code,
       token: session.token,
       round: state.round,
-      answers: blanks.map((index) => Number(values[index])),
+      answers: slots.map((index) => Number(values[index])),
     });
     setBusy(false);
     if (response.gone) {
@@ -534,14 +566,30 @@ function RoundPlay({
       </div>
 
       <div ref={boardRef} className={`rounded-3xl border-2 border-ink px-2 py-5 ${solve ? "bg-emerald-50" : "bg-amber-50"}`}>
-        <PyramidBoard
-          cells={cells}
-          values={values}
-          locked={solve !== null}
-          onChange={(index, value) => setValues((current) => ({ ...current, [index]: value }))}
-          onEnter={submit}
-        />
-        <p className="mt-3 text-center text-xs text-slate-600">위 칸 = 바로 아래 두 칸의 합</p>
+        {state.game === "balance" ? (
+          <div className="space-y-4">
+            <BalanceBoard scales={scales} />
+            <p className="text-center text-xs text-slate-600">저울은 평형이에요. 양쪽 접시의 무게가 같아요.</p>
+            <BalanceInputs
+              count={slots.length}
+              values={values}
+              locked={solve !== null}
+              onChange={(kind, value) => setValues((current) => ({ ...current, [kind]: value }))}
+              onEnter={submit}
+            />
+          </div>
+        ) : (
+          <>
+            <PyramidBoard
+              cells={cells}
+              values={values}
+              locked={solve !== null}
+              onChange={(index, value) => setValues((current) => ({ ...current, [index]: value }))}
+              onEnter={submit}
+            />
+            <p className="mt-3 text-center text-xs text-slate-600">위 칸 = 바로 아래 두 칸의 합</p>
+          </>
+        )}
       </div>
 
       {solve ? (
@@ -568,7 +616,7 @@ function RoundPlay({
   );
 }
 
-function RoundBreak({ state, serverNow }: { state: PyramidState; serverNow: number }) {
+function RoundBreak({ state, serverNow }: { state: MatchState; serverNow: number }) {
   const nextAt = (state.roundClosedAt ?? 0) + state.breakSeconds * 1000;
   const left = Math.max(0, Math.ceil((nextAt - serverNow) / 1000));
   const last = state.round >= state.totalRounds;
@@ -581,6 +629,12 @@ function RoundBreak({ state, serverNow }: { state: PyramidState; serverNow: numb
       <div className="rounded-3xl border-2 border-ink bg-white px-2 py-5 text-center">
         <h3 className="mb-3 text-xl font-black">라운드 {state.round} 끝! 정답은</h3>
         {state.cells && state.solution && <PyramidBoard cells={state.cells} solution={state.solution} />}
+        {state.scales && state.solution && (
+          <div className="space-y-4">
+            <BalanceSolution solution={state.solution} />
+            <BalanceBoard scales={state.scales} solution={state.solution} />
+          </div>
+        )}
       </div>
 
       <div className="rounded-3xl border-2 border-dashed border-violet-300 bg-violet-50 p-4">
@@ -616,7 +670,7 @@ function RoundBreak({ state, serverNow }: { state: PyramidState; serverNow: numb
 
 /* ─────────────────────────── 최종 결과 ─────────────────────────── */
 
-function FinalResult({ state, onExit }: { state: PyramidState; onExit: () => void }) {
+function FinalResult({ state, onExit }: { state: MatchState; onExit: () => void }) {
   const players = state.players.filter((player) => !player.left).sort((a, b) => b.score - a.score);
   const topScore = players[0]?.score ?? 0;
   const winners = players.filter((player) => player.score === topScore && topScore > 0);
@@ -668,13 +722,13 @@ function FinalResult({ state, onExit }: { state: PyramidState; onExit: () => voi
 
 /* ─────────────────────────── 공통 조각 ─────────────────────────── */
 
-function PlayerStatus({ player }: { player: PyramidPlayer }) {
+function PlayerStatus({ player }: { player: MatchPlayer }) {
   if (player.left) return <span className="text-xs text-slate-400">🚪 나감</span>;
   if (!player.connected) return <span className="text-xs text-slate-400">🔌 연결 끊김</span>;
   return null;
 }
 
-function PlayerProgress({ players }: { players: PyramidPlayer[] }) {
+function PlayerProgress({ players }: { players: MatchPlayer[] }) {
   return (
     <ul className="grid gap-1.5 sm:grid-cols-2" aria-label="친구들 진행 상황">
       {players.map((player) => (
@@ -696,7 +750,7 @@ function PlayerProgress({ players }: { players: PyramidPlayer[] }) {
   );
 }
 
-function Scoreboard({ players }: { players: PyramidPlayer[] }) {
+function Scoreboard({ players }: { players: MatchPlayer[] }) {
   const sorted = [...players].sort((a, b) => b.score - a.score);
   return (
     <div className="rounded-3xl border-2 border-ink bg-white p-4">

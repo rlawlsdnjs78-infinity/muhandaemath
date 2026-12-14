@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 
-import { isValidScore, SUBMITTABLE_GAME_IDS } from "@/lib/games";
+import { isValidScore, ONLINE_GAME_IDS, SUBMITTABLE_GAME_IDS } from "@/lib/games";
 import { LIMITS, POST_CATEGORIES } from "@/lib/limits";
 
 /**
@@ -95,7 +95,7 @@ export const scoreInputSchema = z
     }
   });
 
-/** 수식 피라미드 방 코드: 숫자 6자리 (띄어쓰기는 지워요) */
+/** 온라인 대결 방 코드: 숫자 6자리 (띄어쓰기는 지워요) */
 const roomCodeField = z
   .string({ error: "방 코드를 입력해 주세요." })
   .max(20, "방 코드는 숫자 6자리예요.")
@@ -107,17 +107,38 @@ const playerTokenField = z
   .string({ error: "다시 방에 들어와 주세요." })
   .regex(/^[A-Za-z0-9_-]{43}$/, "다시 방에 들어와 주세요.");
 
-const MAX_PYRAMID_BLANKS = 15;
+/**
+ * 온라인 대결 게임 종류 (양팔 저울·수식 피라미드)
+ * 게임 종류를 보내지 않는 예전 화면(배포 전에 열어 둔 창)은 수식 피라미드로 봐요.
+ */
+const onlineGameField = z.enum(ONLINE_GAME_IDS, { error: "알 수 없는 게임이에요." }).default("pyramid");
 
+/** 답 개수 최대값 (수식 피라미드 5줄의 빈칸 수) */
+const MAX_MATCH_ANSWERS = 15;
+
+/**
+ * 온라인 대결 (POST /api/pyramid)
+ * - create·join·start에는 게임 종류(game)가 함께 와요.
+ */
 export const pyramidInputSchema = z.discriminatedUnion(
   "action",
   [
-    z.object({ action: z.literal("create"), nickname: nicknameField, website: honeypotField }).strict(),
     z
-      .object({ action: z.literal("join"), code: roomCodeField, nickname: nicknameField, website: honeypotField })
+      .object({ action: z.literal("create"), game: onlineGameField, nickname: nicknameField, website: honeypotField })
+      .strict(),
+    z
+      .object({
+        action: z.literal("join"),
+        game: onlineGameField,
+        code: roomCodeField,
+        nickname: nicknameField,
+        website: honeypotField,
+      })
       .strict(),
     z.object({ action: z.literal("state"), code: roomCodeField, token: playerTokenField }).strict(),
-    z.object({ action: z.literal("start"), code: roomCodeField, token: playerTokenField }).strict(),
+    z
+      .object({ action: z.literal("start"), game: onlineGameField, code: roomCodeField, token: playerTokenField })
+      .strict(),
     z
       .object({
         action: z.literal("answer"),
@@ -134,7 +155,7 @@ export const pyramidInputSchema = z.discriminatedUnion(
             { error: "빈칸을 모두 채워 주세요." },
           )
           .min(1, "빈칸을 모두 채워 주세요.")
-          .max(MAX_PYRAMID_BLANKS, "빈칸을 모두 채워 주세요."),
+          .max(MAX_MATCH_ANSWERS, "빈칸을 모두 채워 주세요."),
       })
       .strict(),
     z.object({ action: z.literal("leave"), code: roomCodeField, token: playerTokenField }).strict(),

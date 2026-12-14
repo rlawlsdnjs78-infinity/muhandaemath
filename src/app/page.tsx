@@ -72,7 +72,7 @@ export default async function HomePage() {
         {leaderboards.failed && GAME_IDS.every((game) => leaderboards.boards[game].length === 0) ? (
           <LoadFailed what="명예의 전당" />
         ) : (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-3">
             {GAME_IDS.map((game) => (
               <div key={game} className="card p-4">
                 <Link href={`/games?game=${game}`} className="mb-3 flex items-center gap-2 font-black hover:text-violet-700">

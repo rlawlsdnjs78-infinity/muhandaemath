@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 
-import { PYRAMID_RULES } from "@/lib/games";
+import { GAMES, MATCH_RULES } from "@/lib/games";
 import { getMember, getWriterHash, resolveWriter } from "@/lib/members";
 import { createRoom, getState, joinRoom, leaveRoom, startGame, submitAnswer } from "@/lib/pyramid/server";
 import { moderate } from "@/lib/security/moderation";
@@ -9,13 +9,15 @@ import { genericError, jsonResponse, readJsonBody } from "@/lib/security/request
 import { firstIssueMessage, pyramidInputSchema, type PyramidInput } from "@/lib/security/validation";
 
 /**
- * 수식 피라미드 온라인 대결 (POST /api/pyramid)
+ * 온라인 대결 — 양팔 저울·수식 피라미드 공용 (POST /api/pyramid)
+ * (주소의 pyramid는 처음 만든 대결 게임 이름이에요)
  *
  * action: create(방 만들기) · join(들어가기) · state(현재 상태) · start(시작) · answer(답 내기) · leave(나가기)
+ * create·join·start에는 게임 종류(game: balance | pyramid)가 함께 와요.
  *
  * 검사 순서
  * 1) 같은 사이트 요청 · JSON · 크기 제한
- * 2) zod 입력값 검사 (닉네임 1~12자, 방 코드 6자리, 토큰 형식, 답은 자연수 15개 이하)
+ * 2) zod 입력값 검사 (게임 종류, 닉네임 1~12자, 방 코드 6자리, 토큰 형식, 답은 자연수 15개 이하)
  * 3) 방 만들기·들어가기: 허니팟, 회원 닉네임 확인(회원은 회원 닉네임으로, 그 밖에는 회원 닉네임과 겹치지 않게),
  *    닉네임 링크·개인정보·비속어, 횟수 제한(회원은 계정마다, 그 밖에는 IP 해시마다)
  * 4) 나머지: 참가자 비밀 토큰으로 확인 (데이터베이스에는 토큰 해시만 있어요)
@@ -46,7 +48,7 @@ async function handle(request: Request, input: PyramidInput) {
       if (!(await claimWriteQuota(getWriterHash(request.headers, member), "room"))) {
         return jsonResponse({ ok: false, message: "방을 너무 많이 만들었어요. 잠시 후 다시 시도해 주세요." }, 429);
       }
-      const { code, token } = await createRoom(writer.nickname, writer.userId);
+      const { code, token } = await createRoom(input.game, writer.nickname, writer.userId);
       return jsonResponse({ ok: true, code, token }, 201);
     }
 
@@ -60,16 +62,24 @@ async function handle(request: Request, input: PyramidInput) {
       if (!(await claimWriteQuota(getWriterHash(request.headers, member), "join"))) {
         return jsonResponse({ ok: false, message: "방 들어가기를 너무 많이 시도했어요. 1분 뒤에 다시 해 주세요." }, 429);
       }
-      const { status, token } = await joinRoom(input.code, writer.nickname, writer.userId);
+      const { status, token } = await joinRoom(input.game, input.code, writer.nickname, writer.userId);
       switch (status) {
         case "ok":
           return jsonResponse({ ok: true, code: input.code, token }, 201);
         case "not_found":
           return jsonResponse({ ok: false, message: "방을 찾을 수 없어요. 방 코드를 다시 확인해 주세요." }, 404);
+        case "other_game":
+          return jsonResponse(
+            {
+              ok: false,
+              message: `${GAMES[input.game].title} 방이 아니에요. 친구가 어떤 게임에서 방을 만들었는지 확인해 주세요.`,
+            },
+            409,
+          );
         case "started":
           return jsonResponse({ ok: false, message: "이미 게임이 시작된 방이에요. 다음 판에 함께해요!" }, 409);
         case "full":
-          return jsonResponse({ ok: false, message: `방이 꽉 찼어요. (최대 ${PYRAMID_RULES.maxPlayers}명)` }, 409);
+          return jsonResponse({ ok: false, message: `방이 꽉 찼어요. (최대 ${MATCH_RULES.maxPlayers}명)` }, 409);
         case "nickname_taken":
           return jsonResponse({ ok: false, message: "같은 닉네임이 이미 방에 있어요. 다른 닉네임을 써 주세요." }, 409);
       }
@@ -82,7 +92,7 @@ async function handle(request: Request, input: PyramidInput) {
     }
 
     case "start": {
-      const status = await startGame(input.code, input.token);
+      const status = await startGame(input.game, input.code, input.token);
       switch (status) {
         case "ok":
           return jsonResponse({ ok: true }, 200);
@@ -93,7 +103,7 @@ async function handle(request: Request, input: PyramidInput) {
         case "not_lobby":
           return jsonResponse({ ok: false, message: "이미 게임이 시작됐어요." }, 409);
         case "need_players":
-          return jsonResponse({ ok: false, message: `${PYRAMID_RULES.minPlayers}명 이상 모여야 시작할 수 있어요.` }, 409);
+          return jsonResponse({ ok: false, message: `${MATCH_RULES.minPlayers}명 이상 모여야 시작할 수 있어요.` }, 409);
       }
       throw new Error(`pyramid_start: 알 수 없는 결과 ${String(status)}`);
     }
@@ -106,7 +116,7 @@ async function handle(request: Request, input: PyramidInput) {
         case "already":
           return jsonResponse({ ok: true, result, rank, points, message: "이미 맞혔어요!" }, 200);
         case "wrong":
-          return jsonResponse({ ok: true, result, message: "틀린 칸이 있어요. 다시 확인해 보세요!" }, 200);
+          return jsonResponse({ ok: true, result, message: "틀렸어요. 다시 확인해 보세요!" }, 200);
         case "closed":
           return jsonResponse({ ok: false, result, message: "이번 라운드는 끝났어요." }, 409);
         case "too_fast":

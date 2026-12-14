@@ -203,11 +203,24 @@ async function main() {
   console.log("\n4. 데이터베이스 설정이 최신인지");
   const pyramid = await countRows(admin, "pyramid_rooms");
   const members = await countRows(admin, "profiles");
+  // 양팔 저울을 추가하면서 대결 방에 '게임 종류(game)' 칸이 생겼어요.
+  let gameColumn = { error: null };
+  try {
+    gameColumn = await admin.from("pyramid_rooms").select("game").limit(1);
+  } catch (error) {
+    gameColumn = { error };
+  }
   if (pyramid.error) {
     if (isMissingTable(pyramid.error)) {
-      bad("수식 피라미드용 테이블이 없어요. Supabase SQL Editor에서 최신 supabase/schema.sql 전체를 다시 실행해 주세요.");
+      bad("온라인 대결용 테이블이 없어요. Supabase SQL Editor에서 최신 supabase/schema.sql 전체를 다시 실행해 주세요.");
     } else {
       bad(`확인 실패: ${describeError(pyramid.error)}`);
+    }
+  } else if (gameColumn.error) {
+    if (gameColumn.error?.code === "42703" || /column .*game/i.test(gameColumn.error?.message ?? "")) {
+      bad("양팔 저울용 설정(대결 방의 게임 종류)이 없어요. Supabase SQL Editor에서 최신 supabase/schema.sql 전체를 다시 실행해 주세요.");
+    } else {
+      bad(`확인 실패: ${describeError(gameColumn.error)}`);
     }
   } else if (members.error) {
     if (isMissingTable(members.error)) {
@@ -216,7 +229,7 @@ async function main() {
       bad(`확인 실패: ${describeError(members.error)}`);
     }
   } else {
-    ok(`최신 schema.sql이 적용되어 있어요 (수식 피라미드·회원 테이블 있음, 회원 ${members.count ?? 0}명)`);
+    ok(`최신 schema.sql이 적용되어 있어요 (양팔 저울·수식 피라미드 대결, 회원 테이블 있음, 회원 ${members.count ?? 0}명)`);
   }
 
   // ── 6. 구글 로그인 설정 (화면에는 5번으로 표시) ──────────────

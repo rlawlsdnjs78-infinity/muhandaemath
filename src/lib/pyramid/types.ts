@@ -1,6 +1,12 @@
-/** 수식 피라미드 온라인 대결: 서버가 화면에 보내 주는 상태 (브라우저·서버 공용) */
+/**
+ * 온라인 대결(양팔 저울·수식 피라미드): 서버가 화면에 보내 주는 상태 (브라우저·서버 공용)
+ * 폴더 이름이 pyramid인 것은 처음 만든 대결 게임이 수식 피라미드라서예요.
+ */
 
-export type PyramidPlayer = {
+import type { BalanceScale } from "@/lib/balance/puzzle";
+import type { OnlineGameId } from "@/lib/games";
+
+export type MatchPlayer = {
   id: number;
   nickname: string;
   score: number;
@@ -15,13 +21,14 @@ export type PyramidPlayer = {
   points: number | null;
 };
 
-export type PyramidStatus = "lobby" | "playing" | "finished";
+export type MatchStatus = "lobby" | "playing" | "finished";
 
-export type PyramidState = {
+export type MatchState = {
   /** 서버 시각 (밀리초) — 브라우저 시계와의 차이를 맞추는 데 써요 */
   now: number;
   code: string;
-  status: PyramidStatus;
+  game: OnlineGameId;
+  status: MatchStatus;
   meId: number;
   isHost: boolean;
   round: number;
@@ -31,11 +38,13 @@ export type PyramidState = {
   maxPlayers: number;
   roundStartsAt: number | null;
   roundClosedAt: number | null;
-  /** 이번 라운드 문제 (라운드가 시작된 뒤에만, null 칸은 빈칸) */
+  /** 수식 피라미드 문제 (라운드가 시작된 뒤에만, null 칸은 빈칸) */
   cells: (number | null)[] | null;
-  /** 정답 (라운드가 끝난 뒤에만) */
+  /** 양팔 저울 문제 (라운드가 시작된 뒤에만) */
+  scales: BalanceScale[] | null;
+  /** 정답 (라운드가 끝난 뒤에만) — 피라미드는 모든 칸, 저울은 [■ 무게, ● 무게] */
   solution: number[] | null;
-  players: PyramidPlayer[];
+  players: MatchPlayer[];
 };
 
-export type PyramidAnswerResult = "correct" | "wrong" | "already" | "closed" | "too_fast" | "not_found";
+export type MatchAnswerResult = "correct" | "wrong" | "already" | "closed" | "too_fast" | "not_found";

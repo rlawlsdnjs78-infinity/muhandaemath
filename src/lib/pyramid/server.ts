@@ -2,13 +2,15 @@ import "server-only";
 
 import { createHash, randomBytes, randomInt } from "node:crypto";
 
-import { PYRAMID_RULES } from "@/lib/games";
+import { makeBalanceRound, type BalancePan, type BalanceScale } from "@/lib/balance/puzzle";
+import { isOnlineGameId, MATCH_RULES, type OnlineGameId } from "@/lib/games";
 import { makePyramidRound } from "@/lib/pyramid/puzzle";
-import type { PyramidAnswerResult, PyramidPlayer, PyramidState, PyramidStatus } from "@/lib/pyramid/types";
+import type { MatchAnswerResult, MatchPlayer, MatchState, MatchStatus } from "@/lib/pyramid/types";
 import { getAdminClient } from "@/lib/supabase/admin-client";
 
 /**
- * 수식 피라미드 온라인 대결 (서버 전용)
+ * 온라인 대결 — 양팔 저울·수식 피라미드 공용 (서버 전용)
+ * (파일·데이터베이스 이름의 pyramid는 처음 만든 대결 게임 이름이에요)
  *
  * - 참가자는 방에 들어올 때 서버가 만든 비밀 토큰(무작위 32바이트)을 받아요.
  *   데이터베이스에는 토큰의 SHA-256 해시만 저장해요.
@@ -35,7 +37,11 @@ async function callRpc<T>(name: string, args: Record<string, unknown>): Promise<
 }
 
 /** userId: 로그인한 회원이면 계정 id (대결이 끝나면 명예의 전당 기록이 계정과 연결돼요) */
-export async function createRoom(nickname: string, userId: string | null): Promise<{ code: string; token: string }> {
+export async function createRoom(
+  game: OnlineGameId,
+  nickname: string,
+  userId: string | null,
+): Promise<{ code: string; token: string }> {
   const token = newPlayerToken();
   const tokenHash = hashToken(token);
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -45,15 +51,17 @@ export async function createRoom(nickname: string, userId: string | null): Promi
       p_nickname: nickname,
       p_token_hash: tokenHash,
       p_user_id: userId,
+      p_game: game,
     });
     if (created === true) return { code, token };
   }
   throw new Error("pyramid_create_room 실패: 빈 방 코드를 찾지 못함");
 }
 
-export type JoinStatus = "ok" | "not_found" | "started" | "full" | "nickname_taken";
+export type JoinStatus = "ok" | "not_found" | "other_game" | "started" | "full" | "nickname_taken";
 
 export async function joinRoom(
+  game: OnlineGameId,
   code: string,
   nickname: string,
   userId: string | null,
@@ -64,35 +72,55 @@ export async function joinRoom(
     p_nickname: nickname,
     p_token_hash: hashToken(token),
     p_user_id: userId,
+    p_game: game,
   });
   return { status, token: status === "ok" ? token : null };
 }
 
 export type StartStatus = "ok" | "not_found" | "not_host" | "not_lobby" | "need_players";
 
-export async function startGame(code: string, token: string): Promise<StartStatus> {
-  // 라운드별 문제를 미리 만들어 두고, 라운드가 시작될 때 하나씩 공개해요.
-  const rounds = Array.from({ length: PYRAMID_RULES.rounds }, (_, index) => makePyramidRound(index + 1));
+/** 라운드별 문제를 미리 만들어 두고, 라운드가 시작될 때 하나씩 공개해요. */
+export function makeRounds(game: OnlineGameId): unknown[] {
+  return Array.from({ length: MATCH_RULES.rounds }, (_, index) =>
+    game === "balance" ? makeBalanceRound(index + 1) : makePyramidRound(index + 1),
+  );
+}
+
+export async function startGame(game: OnlineGameId, code: string, token: string): Promise<StartStatus> {
   return callRpc<StartStatus>("pyramid_start", {
     p_code: code,
     p_token_hash: hashToken(token),
-    p_rounds: rounds,
+    p_rounds: makeRounds(game),
+    p_game: game,
   });
 }
 
-const STATUSES: readonly PyramidStatus[] = ["lobby", "playing", "finished"];
+const STATUSES: readonly MatchStatus[] = ["lobby", "playing", "finished"];
 
 const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 const numOrNull = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+
+function toPan(value: unknown): BalancePan {
+  const pan = record(value);
+  return { counts: Array.isArray(pan.counts) ? pan.counts.map(num) : [], weight: num(pan.weight) };
+}
+
+function toScales(value: unknown): BalanceScale[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.map((scale) => ({ left: toPan(record(scale).left), right: toPan(record(scale).right) }));
+}
 
 /** 데이터베이스가 준 값 중에서 화면에 필요한 항목만 골라 담아요. */
-function toState(raw: Record<string, unknown>): PyramidState {
+function toState(raw: Record<string, unknown>): MatchState {
   const players = Array.isArray(raw.players) ? (raw.players as Record<string, unknown>[]) : [];
-  const status = STATUSES.includes(raw.status as PyramidStatus) ? (raw.status as PyramidStatus) : "finished";
+  const status = STATUSES.includes(raw.status as MatchStatus) ? (raw.status as MatchStatus) : "finished";
   return {
     now: num(raw.now),
     code: String(raw.code ?? ""),
+    game: isOnlineGameId(raw.game) ? raw.game : "pyramid",
     status,
     meId: num(raw.meId),
     isHost: raw.isHost === true,
@@ -104,9 +132,10 @@ function toState(raw: Record<string, unknown>): PyramidState {
     roundStartsAt: numOrNull(raw.roundStartsAt),
     roundClosedAt: numOrNull(raw.roundClosedAt),
     cells: Array.isArray(raw.cells) ? (raw.cells as unknown[]).map(numOrNull) : null,
+    scales: toScales(raw.scales),
     solution: Array.isArray(raw.solution) ? (raw.solution as unknown[]).map(num) : null,
     players: players.map(
-      (player): PyramidPlayer => ({
+      (player): MatchPlayer => ({
         id: num(player.id),
         nickname: String(player.nickname ?? ""),
         score: num(player.score),
@@ -121,7 +150,7 @@ function toState(raw: Record<string, unknown>): PyramidState {
   };
 }
 
-export async function getState(code: string, token: string): Promise<PyramidState | null> {
+export async function getState(code: string, token: string): Promise<MatchState | null> {
   const raw = await callRpc<Record<string, unknown> | null>("pyramid_state", {
     p_code: code,
     p_token_hash: hashToken(token),
@@ -134,15 +163,15 @@ export async function submitAnswer(
   token: string,
   round: number,
   answers: number[],
-): Promise<{ result: PyramidAnswerResult; rank: number | null; points: number | null }> {
+): Promise<{ result: MatchAnswerResult; rank: number | null; points: number | null }> {
   const raw = await callRpc<Record<string, unknown> | null>("pyramid_answer", {
     p_code: code,
     p_token_hash: hashToken(token),
     p_round: round,
     p_answers: answers,
   });
-  const results: PyramidAnswerResult[] = ["correct", "wrong", "already", "closed", "too_fast", "not_found"];
-  const result = results.includes(raw?.result as PyramidAnswerResult) ? (raw?.result as PyramidAnswerResult) : "closed";
+  const results: MatchAnswerResult[] = ["correct", "wrong", "already", "closed", "too_fast", "not_found"];
+  const result = results.includes(raw?.result as MatchAnswerResult) ? (raw?.result as MatchAnswerResult) : "closed";
   return { result, rank: numOrNull(raw?.rank), points: numOrNull(raw?.points) };
 }
 

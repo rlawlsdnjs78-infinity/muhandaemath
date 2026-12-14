@@ -80,7 +80,7 @@ describe("점수 입력 검사", () => {
   });
 
   it("온라인 대결·없어진 게임 점수는 브라우저에서 저장할 수 없어요", () => {
-    for (const game of ["pyramid", "speed_quiz", "number_guess", "equation_fill", "tetris"]) {
+    for (const game of ["pyramid", "balance", "speed_quiz", "number_guess", "equation_fill", "tetris"]) {
       expect(scoreInputSchema.safeParse({ ...base, game, score: 5 }).success).toBe(false);
     }
   });
@@ -90,14 +90,16 @@ describe("점수 입력 검사", () => {
     expect(scoreInputSchema.safeParse({ ...base, game: "prime_factor", score: "10" }).success).toBe(false);
   });
 
-  it("수식 피라미드 최고 점수는 5라운드 × 3점", () => {
-    expect(GAMES.pyramid.maxScore).toBe(15);
-    expect(isValidScore("pyramid", 15)).toBe(true);
-    expect(isValidScore("pyramid", 16)).toBe(false);
+  it("온라인 대결(수식 피라미드·양팔 저울) 최고 점수는 5라운드 × 3점", () => {
+    for (const game of ["pyramid", "balance"] as const) {
+      expect(GAMES[game].maxScore).toBe(15);
+      expect(isValidScore(game, 15)).toBe(true);
+      expect(isValidScore(game, 16)).toBe(false);
+    }
   });
 });
 
-describe("수식 피라미드 요청 검사", () => {
+describe("온라인 대결 요청 검사", () => {
   const token = "A".repeat(43);
 
   it("정상 요청", () => {
@@ -105,6 +107,17 @@ describe("수식 피라미드 요청 검사", () => {
     expect(pyramidInputSchema.safeParse({ action: "join", code: "123 456", nickname: "친구" }).success).toBe(true);
     expect(pyramidInputSchema.safeParse({ action: "state", code: "123456", token }).success).toBe(true);
     expect(pyramidInputSchema.safeParse({ action: "answer", code: "123456", token, round: 1, answers: [12, 4, 5] }).success).toBe(true);
+  });
+
+  it("게임 종류: 양팔 저울·수식 피라미드만, 없으면 수식 피라미드(예전 화면)", () => {
+    const balance = pyramidInputSchema.safeParse({ action: "create", game: "balance", nickname: "방장" });
+    expect(balance.success && balance.data.action === "create" && balance.data.game).toBe("balance");
+    const old = pyramidInputSchema.safeParse({ action: "join", code: "123456", nickname: "친구" });
+    expect(old.success && old.data.action === "join" && old.data.game).toBe("pyramid");
+    expect(pyramidInputSchema.safeParse({ action: "start", game: "balance", code: "123456", token }).success).toBe(true);
+    expect(pyramidInputSchema.safeParse({ action: "create", game: "prime_factor", nickname: "방장" }).success).toBe(false);
+    expect(pyramidInputSchema.safeParse({ action: "join", game: "tetris", code: "123456", nickname: "친구" }).success).toBe(false);
+    expect(pyramidInputSchema.safeParse({ action: "answer", game: "balance", code: "123456", token, round: 1, answers: [7] }).success).toBe(false);
   });
 
   it("방 코드·토큰·답 형식이 틀리면 거부", () => {
